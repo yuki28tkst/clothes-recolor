@@ -20,7 +20,6 @@ button{background:#3a6df0;color:#fff;border:0;border-radius:6px;padding:8px 12px
 button:disabled{opacity:.4;cursor:default}
 .row{display:flex;gap:8px;align-items:center;margin-top:8px}
 #status{font-size:13px;color:#ffcf66;margin:8px 0;min-height:1.2em}
-#swatch{width:22px;height:22px;border-radius:4px;border:1px solid #666}
 .tabs{display:flex;gap:4px;margin:10px 0 4px}
 .tabs button{flex:1;background:#2d313a;padding:10px 4px}
 .tabs button[aria-selected=true]{background:#3a6df0}
@@ -28,7 +27,6 @@ button:disabled{opacity:.4;cursor:default}
 .tab.on{display:block}
 canvas{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .wrap{position:relative}
-#dot{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border:3px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000;pointer-events:none;display:none}
 input[type=range]{height:28px;touch-action:pan-y}
 @media (max-width:760px){
   body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
@@ -56,37 +54,63 @@ input[type=range]{height:28px;touch-action:pan-y}
 #diag{font-size:11px;color:#9aa0ab;margin:6px 0;word-break:break-all}
 #logText{width:100%;height:220px;background:#101216;color:#cfd3da;border:1px solid #363a43;border-radius:6px;font:11px/1.5 ui-monospace,monospace;padding:6px}
 .tabs button{white-space:nowrap;padding-left:2px;padding-right:2px;font-size:13px}
+header{display:flex;align-items:center;gap:8px;padding:10px 16px 0}
+header h1{flex:1;padding:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pick{position:relative;margin:0;background:#3a6df0;border-radius:6px;padding:8px 12px;cursor:pointer;white-space:nowrap}
+.pick input{position:absolute;width:1px;height:1px;opacity:0}
+#menuBtn{background:#2d313a;font-size:18px;padding:5px 12px}
+#menu{position:fixed;inset:0;background:#000a;z-index:10;display:flex;justify-content:flex-end}
+#menu[hidden]{display:none}
+.sheet{width:min(360px,92%);height:100%;overflow-y:auto;background:#202329;padding:14px 16px calc(20px + env(safe-area-inset-bottom));font-size:13px;line-height:1.6}
+.sheet h2{font-size:13px;color:#9aa0ab;border-top:1px solid #363a43;padding-top:12px;margin:14px 0 6px}
+.sheet ul{padding-left:18px;margin:6px 0}
+.menuHead{display:flex;justify-content:space-between;align-items:center}
+.note{font-size:12px;color:#9aa0ab}
+@media (max-width:760px){ header{padding:8px 8px 0} header h1{font-size:15px} }
 </style>
 </head>
 <body>
-<h1>服の色変えスタジオ <small style="font-size:11px;font-weight:normal;color:#9aa0ab">v7（2026-12-27 12:16）</small></h1>
+<header>
+  <h1>服の色変えスタジオ</h1>
+  <label class="pick">動画を選ぶ<input type="file" id="file" accept="video/*"></label>
+  <button id="menuBtn" aria-label="メニュー" aria-expanded="false">☰</button>
+</header>
+<div id="menu" hidden>
+  <div class="sheet" role="dialog" aria-label="メニュー">
+    <div class="menuHead"><strong>メニュー</strong><button id="menuClose" aria-label="閉じる">✕</button></div>
+    <h2>このアプリについて</h2>
+    <p>動画の中の服の部分だけ、露出・彩度・色合いなどを調整できるアプリです。</p>
+    <ul>
+      <li><b>自動</b>：AIが服と判定した所すべてを調整します。</li>
+      <li><b>タップ追跡</b>：選んだ服だけを解析して追いかけます。iPhoneはiOS 27以降が必要です。</li>
+      <li>動画は端末内で処理され、アップロードされません。</li>
+      <li>AIは必要になった時に読み込みます。自動は動画を選んだ後、追跡は最初にタップした時（約37MB）です。</li>
+    </ul>
+    <h2>バージョン</h2>
+    <p id="version"></p>
+    <h2>不具合調査ログ</h2>
+    <div class="row"><button id="copyLog">コピー</button><button id="clearLog">消去</button><span id="copied" style="font-size:12px"></span></div>
+    <p class="note">端末・ブラウザの情報と処理の記録です。映像とファイル名は含みません。自動では送信されません。</p>
+    <textarea id="logText" readonly></textarea>
+  </div>
+</div>
 <main>
 <section class="stage">
-  <div class="wrap"><canvas id="view" width="640" height="360"></canvas><div id="dot"></div><div id="points"></div><div id="badge" hidden></div></div>
+  <div class="wrap"><canvas id="view" width="640" height="360"></canvas><div id="points"></div><div id="badge" hidden></div></div>
   <div class="row">
     <button id="play" disabled>再生</button>
     <input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="再生位置">
   </div>
-  <div id="status">AIモデルを読み込み中…</div>
+  <div id="status">上の「動画を選ぶ」から始めてください</div>
 </section>
 <aside class="panel">
   <div class="tabs" role="tablist">
-    <button role="tab" data-tab="color" aria-selected="true">色</button>
-    <button role="tab" data-tab="adjust" aria-selected="false">補正</button>
+    <button role="tab" data-tab="adjust" aria-selected="true">補正</button>
     <button role="tab" data-tab="target" aria-selected="false">対象</button>
     <button role="tab" data-tab="detect" aria-selected="false">検出</button>
     <button role="tab" data-tab="save" aria-selected="false">保存</button>
-    <button role="tab" data-tab="log" aria-selected="false">ログ</button>
   </div>
-  <label>動画ファイル<br><input type="file" id="file" accept="video/*"></label>
-  <fieldset class="tab on" data-tab="color"><legend>色の調整</legend>
-    <label><input type="radio" name="mode" value="2" checked> 色は変えない</label>
-    <label><input type="radio" name="mode" value="0"> 色相をずらす</label>
-    <label><input type="radio" name="mode" value="1"> 指定した色に染める</label>
-    <label>色相シフト <span></span><input type="range" id="hue" min="-180" max="180" value="90"></label>
-    <label>染める色 <input type="color" id="tint" value="#d0324a"></label>
-  </fieldset>
-  <fieldset class="tab" data-tab="adjust"><legend>服の補正</legend>
+  <fieldset class="tab on" data-tab="adjust"><legend>服の補正</legend>
     <div class="chips" id="chips"></div>
     <div id="adjHead"><span id="adjName"></span><span id="adjVal"></span></div>
     <input type="range" id="adj" min="-100" max="100" value="0" aria-label="補正の量">
@@ -104,11 +128,6 @@ input[type=range]{height:28px;touch-action:pan-y}
       <div class="row"><button id="clearPts">選び直す</button><button id="cancel" disabled>中止</button></div>
       <div id="diag"></div><div id="gpuDiag" style="font-size:11px;color:#9aa0ab;word-break:break-all"></div>
     </div>
-    <div id="autoBox">
-    <label><input type="checkbox" id="pickOn"> タップした色の服だけ変える</label>
-    <div class="row"><div id="swatch"></div><span style="font-size:12px">上の映像の服をタップして色を選択</span></div>
-    <label>色の許容範囲 <span></span><input type="range" id="tol" min="2" max="60" value="18"></label>
-    </div>
   </fieldset>
   <fieldset class="tab" data-tab="detect"><legend>検出の調整</legend>
     <label>判定のしきい値 <span></span><input type="range" id="th" min="10" max="90" value="50"></label>
@@ -116,11 +135,6 @@ input[type=range]{height:28px;touch-action:pan-y}
     <label>ちらつき抑制 <span></span><input type="range" id="smooth" min="0" max="80" value="30"></label>
     <label><input type="checkbox" id="showMask"> 検出範囲を表示</label>
     <label><input type="checkbox" id="before"> 元の映像と比較（左半分が元）</label>
-  </fieldset>
-  <fieldset class="tab" data-tab="log"><legend>不具合調査ログ</legend>
-    <div class="row"><button id="copyLog">コピー</button><button id="clearLog">消去</button><span id="copied" style="font-size:12px"></span></div>
-    <p style="font-size:12px;color:#9aa0ab">端末・ブラウザの情報と処理の記録です。映像とファイル名は含みません。自動では送信されません。</p>
-    <textarea id="logText" readonly></textarea>
   </fieldset>
   <fieldset class="tab" data-tab="save"><legend>書き出し</legend>
     <button id="export" disabled>最初から録画して保存</button>
@@ -130,14 +144,16 @@ input[type=range]{height:28px;touch-action:pan-y}
 <video id="video" playsinline preload="auto" style="display:none"></video>
 <script type="module">
 const $ = id => document.getElementById(id);
-const VERSION='v7';
+const VERSION='v9';
 const logs=[];
 function log(msg){
   logs.push(`${new Date().toTimeString().slice(0,8)} ${String(msg).slice(0,300)}`);
   if(logs.length>200) logs.splice(5,1);   // 先頭の端末情報は残す
   const t=$('logText'); if(t){ t.value=logs.join('\n'); t.scrollTop=t.scrollHeight; }
 }
-for(const level of ['error','warn']){ const orig=console[level].bind(console); console[level]=(...a)=>{ log(level+': '+a.map(x=>x?.message||x).join(' ')); orig(...a); }; }
+for(const level of ['error','warn']){ const orig=console[level].bind(console); console[level]=(...a)=>{ const text=a.map(x=>x?.message||x).join(' ');
+  if(!/^\s*(INFO|WARNING|I0000|W0000|$)/.test(text)) log(level+': '+text);   // ライブラリの通常の情報は記録しない
+  orig(...a); }; }
 addEventListener('error',e=>log('例外: '+e.message+' 行'+e.lineno));
 addEventListener('unhandledrejection',e=>log('例外(async): '+(e.reason?.message||e.reason)));
 log(`アプリ ${VERSION} / ${navigator.userAgent}`);
@@ -149,6 +165,12 @@ $('copyLog').onclick=async()=>{
   catch{ t.focus(); t.select(); document.execCommand('copy'); }
   $('copied').textContent='コピーしました'; setTimeout(()=>$('copied').textContent='',2000);
 };
+$('version').textContent=`${VERSION}（2026-12-27 12:31）`;
+function openMenu(open){ $('menu').hidden=!open; $('menuBtn').setAttribute('aria-expanded',open); if(open){ const t=$('logText'); t.scrollTop=t.scrollHeight; } }
+$('menuBtn').onclick=()=>openMenu(true);
+$('menuClose').onclick=()=>openMenu(false);
+$('menu').onclick=e=>{ if(e.target.id==='menu') openMenu(false); };
+addEventListener('keydown',e=>{ if(e.key==='Escape') openMenu(false); });
 $('clearLog').onclick=()=>{ logs.splice(2); log('消去'); };
 const video = $('video'), canvas = $('view'), statusEl = $('status');
 const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
@@ -164,23 +186,10 @@ const FS = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
 uniform sampler2D frame, mask;
-uniform int mode, pickOn, showMask, before, outline;
-uniform float hue, tol, th, soft;
+uniform int showMask, before, outline;
+uniform float th, soft;
 uniform float adj[9]; // 露出,ブリリアンス,ハイライト,シャドウ,コントラスト,明るさ,ブラックポイント,彩度,色合い (-1〜1)
-uniform vec3 tint, pick;
-vec3 rgb2hsv(vec3 c){
-  vec4 K=vec4(0.,-1./3.,2./3.,-1.);
-  vec4 p=mix(vec4(c.bg,K.wz),vec4(c.gb,K.xy),step(c.b,c.g));
-  vec4 q=mix(vec4(p.xyw,c.r),vec4(c.r,p.yzx),step(p.x,c.r));
-  float d=q.x-min(q.w,q.y);
-  return vec3(abs(q.z+(q.w-q.y)/(6.*d+1e-10)), d/(q.x+1e-10), q.x);
-}
-vec3 hsv2rgb(vec3 c){
-  vec3 p=abs(fract(c.xxx+vec3(1.,2./3.,1./3.))*6.-3.);
-  return c.z*mix(vec3(1.),clamp(p-1.,0.,1.),c.y);
-}
 float luma(vec3 c){ return dot(c,vec3(.299,.587,.114)); }
-vec2 chroma(vec3 c){ float y=luma(c); return vec2(c.b-y, c.r-y); }
 vec3 adjust(vec3 c){
   c = pow(clamp(pow(c,vec3(2.2))*exp2(adj[0]*1.5),0.,1.), vec3(1./2.2));
   float y=luma(c), dark=1.-smoothstep(0.,.65,y), light=smoothstep(.35,1.,y);
@@ -196,25 +205,22 @@ vec3 adjust(vec3 c){
   c += adj[8]*vec3(.05,-.09,.05)*smoothstep(0.,.2,luma(c));
   return clamp(c,0.,1.);
 }
+// 周囲の画素を平均して、境界を実際にぼかす (soft: 0.01〜0.4)
+float maskAt(vec2 p){
+  ivec2 size=textureSize(frame,0);
+  vec2 r=soft*.06*vec2(1., float(size.x)/float(size.y));
+  float sum=texture(mask,p).r, n=1.;
+  for(int i=1;i<=32;i++){
+    float d=sqrt(float(i)/32.), a=float(i)*2.39996;
+    sum+=texture(mask,p+vec2(cos(a),sin(a))*r*d).r; n+=1.;
+  }
+  return sum/n;
+}
 void main(){
   vec3 src=texture(frame,uv).rgb;
-  float m=smoothstep(th-soft, th+soft, texture(mask,uv).r);
-  if(pickOn==1){
-    float d=length(chroma(src)-chroma(pick)) + 0.25*abs(luma(src)-luma(pick));
-    m*=1.0-smoothstep(tol, tol*1.5, d);
-  }
-  vec3 c;
-  if(mode==0){
-    vec3 h=rgb2hsv(src); h.x=fract(h.x+hue);
-    c=hsv2rgb(h);
-  } else if(mode==1){
-    // 元の輝度(しわ・陰影)を保ったまま色だけ置き換える
-    float y=luma(src), ty=luma(tint);
-    c = y<ty ? tint*(y/max(ty,1e-3)) : mix(tint, vec3(1.), (y-ty)/max(1.-ty,1e-3));
-  } else {
-    c=src;
-  }
-  c=adjust(c);
+  float w=.08+soft;
+  float m=smoothstep(th-w, th+w, maskAt(uv));
+  vec3 c=adjust(src);
   vec3 outc=mix(src,c,m);
   if(showMask==1) outc=mix(src, vec3(0.,1.,.4), m*.65);
   if(outline==1){
@@ -251,7 +257,7 @@ function texture(unit){
 }
 const frameTex=texture(0), maskTex=texture(1);
 
-let segmenter=null, maskData=null, maskW=1, maskH=1, pickColor=[1,1,1], hasVideo=false, recorder=null;
+let segmenter=null, maskData=null, maskW=1, maskH=1, hasVideo=false, recorder=null;
 
 const adjNames=['露出','ブリリアンス','ハイライト','シャドウ','コントラスト','明るさ','ブラックポイント','彩度','色合い'];
 const adjValues=adjNames.map(()=>0); let adjIndex=0;
@@ -279,20 +285,16 @@ function uploadMask(){
   for(let i=0;i<bytes.length;i++) bytes[i]=maskData[i]*255;
   uploadBytes(bytes,maskW,maskH);
 }
-const hex = h => [1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
 function draw(){
   if(!hasVideo) return;
   gl.viewport(0,0,canvas.width,canvas.height); gl.useProgram(prog);
   gl.uniform1i(U('frame'),0); gl.uniform1i(U('mask'),1);
-  gl.uniform1i(U('mode'),+document.querySelector('[name=mode]:checked').value);
-  gl.uniform1i(U('pickOn'),$('pickOn').checked); gl.uniform1i(U('showMask'),$('showMask').checked);
+  gl.uniform1i(U('showMask'),$('showMask').checked);
   gl.uniform1i(U('before'),$('before').checked && !recorder);
   gl.uniform1i(U('outline'), tapMode() && $('showSel').checked && !recorder &&
     document.querySelector('.tabs [aria-selected=true]').dataset.tab==='target');
-  gl.uniform1f(U('hue'),$('hue').value/360); gl.uniform1f(U('tol'),$('tol').value/100);
   gl.uniform1fv(U('adj'),adjValues.map(v=>v/100));
   gl.uniform1f(U('th'),$('th').value/100); gl.uniform1f(U('soft'),$('soft').value/100);
-  gl.uniform3fv(U('tint'),hex($('tint').value)); gl.uniform3fv(U('pick'),pickColor);
   gl.drawArrays(gl.TRIANGLES,0,3);
 }
 // 同じフレームに対して「検出」と「描画」を行うので、色の範囲がずれない
@@ -321,10 +323,25 @@ const say = t => $('tapMsg').textContent=t;
 const emptyMask={w:1,h:1,data:new Uint8Array(1),lost:true};
 function badge(text,lost){ const b=$('badge'); b.hidden=!text; b.textContent=text||''; b.classList.toggle('lost',!!lost); }
 
+// 前後のコマを重み付き平均してちらつきを抑える(前後を使うので遅れない)
+function smoothed(i,m){
+  const r=Math.round($('smooth').value/20);
+  if(!r || !m || m.lost) return m;
+  const sum=new Float32Array(m.data.length); let total=0;
+  for(let d=-r;d<=r;d++){
+    const n=d?frames.get(i+d):m;
+    if(!n || n.lost || n.data.length!==sum.length) continue;
+    const k=r+1-Math.abs(d); total+=k;
+    for(let j=0;j<sum.length;j++) sum[j]+=n.data[j]*k;
+  }
+  const data=new Uint8Array(sum.length);
+  for(let j=0;j<sum.length;j++) data[j]=sum[j]/total;
+  return {w:m.w,h:m.h,data,lost:false};
+}
 function showTracked(t){
   let m=null;
   if(preview && Math.abs(t-keyTime)<.02) m=preview;
-  else for(const d of [0,-1,1,-2,2]){ m=frames.get(Math.round(t*trackFps)+d); if(m) break; }
+  else for(const d of [0,-1,1,-2,2]){ const i=Math.round(t*trackFps)+d; m=frames.get(i); if(m){ m=smoothed(i,m); break; } }
   if(!m) badge(points.length||frames.size ? 'このコマは未解析' : '');
   else if(m.lost) badge('対象を見失いました',true);
   else badge('追跡中');
@@ -344,6 +361,7 @@ function setButtons(){
   $('cancel').disabled=!busy; $('clearPts').disabled=busy;
   $('play').disabled=$('export').disabled=busy||!hasVideo;
   $('seek').disabled=$('file').disabled=$('fps').disabled=busy;
+  document.querySelector('.pick').style.opacity=busy?.4:1;
   document.querySelectorAll('[name=target]').forEach(x=>x.disabled=busy);
 }
 function resetTracking(){ $('diag').textContent=''; badge(''); points=[]; preview=null; frames=new Map(); renderPoints(); setButtons(); say('映像を止めて、服をタップしてください'); }
@@ -489,8 +507,8 @@ $('cancel').onclick=()=>{ cancelled=true; };
 $('clearPts').onclick=()=>{ resetTracking(); process(false); };
 document.querySelectorAll('[name=target]').forEach(x=>x.onchange=()=>{
   const tap=tapMode();
-  $('tapBox').style.display=tap?'block':'none'; $('autoBox').hidden=tap;
-  if(tap){ $('pickOn').checked=false; video.pause(); renderPoints(); } else { $('points').hidden=true; maskData=null; badge(''); }
+  $('tapBox').style.display=tap?'block':'none';
+  if(tap){ video.pause(); renderPoints(); } else { $('points').hidden=true; maskData=null; badge(''); if(hasVideo) loadSegmenter(); }
   process(false);
 });
 
@@ -512,7 +530,7 @@ video.addEventListener('loadedmetadata',async()=>{
 video.addEventListener('loadeddata',()=>{
   const s=Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));
   canvas.width=Math.round(video.videoWidth*s); canvas.height=Math.round(video.videoHeight*s);
-  hasVideo=true; maskData=null; resetTracking(); log(`動画 ${video.videoWidth}x${video.videoHeight} ${video.duration.toFixed(1)}秒`); if(segmenter) statusEl.textContent='';
+  hasVideo=true; maskData=null; resetTracking(); log(`動画 ${video.videoWidth}x${video.videoHeight} ${video.duration.toFixed(1)}秒`); statusEl.textContent=''; if(!tapMode()) loadSegmenter();
   $('play').disabled=$('export').disabled=false;
   process(false);
 });
@@ -521,33 +539,15 @@ $('file').onchange=e=>{ const f=e.target.files[0]; if(!f) return; if(video.src) 
 $('play').onclick=()=>video.paused ? video.play() : video.pause();
 $('seek').oninput=e=>{ video.currentTime=e.target.value*video.duration; };
 document.querySelector('.panel').addEventListener('input',e=>{
-  if(e.target.id==='file') return;
-  if(e.target.id==='hue') document.querySelector('[name=mode][value="0"]').checked=true;
-  if(e.target.id==='tint') document.querySelector('[name=mode][value="1"]').checked=true;
-  labels(); if(video.paused) draw();
+  labels(); if(video.paused){ if(e.target.id==='smooth') process(false); else draw(); }
 });
 function labels(){ document.querySelectorAll('input[type=range]').forEach(r=>{ const s=r.id!=='adj' && r.parentElement.querySelector('span'); if(s) s.textContent=r.value; }); }
 labels();
-// タップ位置の色は、描画に使っている映像テクスチャから直接読む(iOSでも同じ色が取れる)
-const fbo=gl.createFramebuffer();
+// 映像のタップは、追跡モードで服を指定するときに使う
 canvas.addEventListener('click',e=>{
-  if(!hasVideo || video.readyState<2) return;
+  if(!hasVideo || video.readyState<2 || !tapMode()) return;
   const r=canvas.getBoundingClientRect();
-  const u=Math.min(Math.max((e.clientX-r.left)/r.width,0),.999), v=Math.min(Math.max((e.clientY-r.top)/r.height,0),.999);
-  if(tapMode()){ addPoint(u,v); return; }
-  uploadFrame();
-  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,frameTex,0);
-  const d=new Uint8Array(4);
-  gl.readPixels(Math.floor(u*video.videoWidth),Math.floor(v*video.videoHeight),1,1,gl.RGBA,gl.UNSIGNED_BYTE,d);
-  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
-  pickColor=[d[0]/255,d[1]/255,d[2]/255];
-  $('swatch').style.background=`rgb(${d[0]},${d[1]},${d[2]})`;
-  $('pickOn').checked=true;
-  const dot=$('dot'); dot.style.left=(canvas.offsetLeft+u*r.width)+'px'; dot.style.top=(canvas.offsetTop+v*r.height)+'px';
-  dot.style.background=$('swatch').style.background; dot.style.display='block';
-  setTimeout(()=>dot.style.display='none',900);
-  draw();
+  addPoint(Math.min(Math.max((e.clientX-r.left)/r.width,0),.999), Math.min(Math.max((e.clientY-r.top)/r.height,0),.999));
 });
 document.querySelectorAll('.tabs button').forEach(btn=>btn.onclick=()=>{
   document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===btn));
@@ -584,6 +584,12 @@ $('export').onclick=async()=>{
   video.play();
 };
 
+// 自動判定モデルは、動画を選んだ後に一度だけ読み込む
+let loading=null;
+function loadSegmenter(){
+  if(segmenter || loading) return loading;
+  statusEl.textContent='AIモデルを読み込み中…'; log('自動判定モデル 読み込み開始');
+  return loading=(async()=>{
 let step='';
 try{
   step='ライブラリ(cdn.jsdelivr.net)';
@@ -596,11 +602,14 @@ try{
     baseOptions:{modelAssetPath:MODEL, delegate}, runningMode:'VIDEO',
     outputConfidenceMasks:true, outputCategoryMask:false });
   try { segmenter = await make(ios?'CPU':'GPU'); } catch { segmenter = await make('CPU'); }
-  statusEl.textContent='準備完了。動画ファイルを選んでください'; log('自動判定モデル 準備完了');
+  statusEl.textContent=''; log('自動判定モデル 準備完了');
   if(video.paused) process(false);
 }catch(err){
   console.error(err);
   statusEl.textContent=`読み込み失敗: ${step} / ${err?.message || err}。アプリ内プレビューではなく、ファイルを保存してChromeかEdgeで開いてください`;
+}
+    loading=null;
+  })();
 }
 </script>
 </body>
