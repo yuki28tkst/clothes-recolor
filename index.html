@@ -50,13 +50,16 @@ input[type=range]{height:28px;touch-action:pan-y}
 #tapBox{display:none}
 #tapBox button{font-size:13px;padding:8px 10px}
 #tapMsg{font-size:13px;color:#ffcf66;margin:8px 0;line-height:1.5}
+#badge{position:absolute;left:8px;top:8px;padding:4px 10px;border-radius:12px;font-size:12px;background:#000c;color:#fff;pointer-events:none}
+#badge.lost{background:#c62f36}
+#badge[hidden]{display:none}
 </style>
 </head>
 <body>
 <h1>服の色変えスタジオ</h1>
 <main>
 <section class="stage">
-  <div class="wrap"><canvas id="view" width="640" height="360"></canvas><div id="dot"></div><div id="points"></div></div>
+  <div class="wrap"><canvas id="view" width="640" height="360"></canvas><div id="dot"></div><div id="points"></div><div id="badge" hidden></div></div>
   <div class="row">
     <button id="play" disabled>再生</button>
     <input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="再生位置">
@@ -90,6 +93,7 @@ input[type=range]{height:28px;touch-action:pan-y}
     <label><input type="radio" name="target" value="tap"> タップした服だけを追跡</label>
     <div id="tapBox">
       <div id="tapMsg">映像を止めて、服をタップしてください</div>
+      <label><input type="checkbox" id="showSel" checked> 追跡中の範囲を緑で表示（このタブを開いている間）</label>
       <label><input type="radio" name="pt" value="pos" checked> 追加（ここも服）　<input type="radio" name="pt" value="neg"> 除外（ここは違う）</label>
       <label>解析の細かさ <select id="fps"><option value="10">速い (10コマ/秒)</option><option value="15" selected>標準 (15コマ/秒)</option><option value="30">細かい (30コマ/秒)</option></select></label>
       <div class="row"><button id="trackAll" disabled>動画全体を解析</button><button id="trackFwd" disabled>ここから先だけ</button></div>
@@ -130,7 +134,7 @@ const FS = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
 uniform sampler2D frame, mask;
-uniform int mode, pickOn, showMask, before;
+uniform int mode, pickOn, showMask, before, outline;
 uniform float hue, tol, th, soft;
 uniform float adj[9]; // 露出,ブリリアンス,ハイライト,シャドウ,コントラスト,明るさ,ブラックポイント,彩度,色合い (-1〜1)
 uniform vec3 tint, pick;
@@ -183,6 +187,18 @@ void main(){
   c=adjust(c);
   vec3 outc=mix(src,c,m);
   if(showMask==1) outc=mix(src, vec3(0.,1.,.4), m*.65);
+  if(outline==1){
+    // 選択範囲: 薄い緑の塗り + 輪郭線
+    vec2 o2=vec2(.006, .006*float(textureSize(frame,0).x)/float(textureSize(frame,0).y));
+    float lo=1., hi=0.;
+    for(int i=0;i<8;i++){
+      float a=float(i)*.785398;
+      float n=step(.5, texture(mask,uv+vec2(cos(a),sin(a))*o2).r);
+      lo=min(lo,n); hi=max(hi,n);
+    }
+    outc=mix(outc, vec3(0.,1.,.4), m*.35);
+    if(hi-lo>.5) outc=vec3(.2,1.,.45);
+  }
   if(before==1 && uv.x<.5) outc=src;
   if(before==1 && abs(uv.x-.5)<.0015) outc=vec3(1.);
   o=vec4(outc,1);
@@ -241,6 +257,8 @@ function draw(){
   gl.uniform1i(U('mode'),+document.querySelector('[name=mode]:checked').value);
   gl.uniform1i(U('pickOn'),$('pickOn').checked); gl.uniform1i(U('showMask'),$('showMask').checked);
   gl.uniform1i(U('before'),$('before').checked && !recorder);
+  gl.uniform1i(U('outline'), tapMode() && $('showSel').checked && !recorder &&
+    document.querySelector('.tabs [aria-selected=true]').dataset.tab==='target');
   gl.uniform1f(U('hue'),$('hue').value/360); gl.uniform1f(U('tol'),$('tol').value/100);
   gl.uniform1fv(U('adj'),adjValues.map(v=>v/100));
   gl.uniform1f(U('th'),$('th').value/100); gl.uniform1f(U('soft'),$('soft').value/100);
@@ -270,12 +288,16 @@ let lib=null, tracker=null, busy=false, cancelled=false, stamp=0;
 let points=[], keyTime=0, preview=null, frames=new Map(), trackFps=15;
 const tapMode = () => document.querySelector('[name=target]:checked').value==='tap';
 const say = t => $('tapMsg').textContent=t;
-const emptyMask={w:1,h:1,data:new Uint8Array(1)};
+const emptyMask={w:1,h:1,data:new Uint8Array(1),lost:true};
+function badge(text,lost){ const b=$('badge'); b.hidden=!text; b.textContent=text||''; b.classList.toggle('lost',!!lost); }
 
 function showTracked(t){
   let m=null;
   if(preview && Math.abs(t-keyTime)<.02) m=preview;
   else for(const d of [0,-1,1,-2,2]){ m=frames.get(Math.round(t*trackFps)+d); if(m) break; }
+  if(!m) badge(points.length||frames.size ? 'このコマは未解析' : '');
+  else if(m.lost) badge('対象を見失いました',true);
+  else badge('追跡中');
   m=m||emptyMask; uploadBytes(m.data,m.w,m.h);
 }
 function renderPoints(){
@@ -294,7 +316,7 @@ function setButtons(){
   $('seek').disabled=$('file').disabled=$('fps').disabled=busy;
   document.querySelectorAll('[name=target]').forEach(x=>x.disabled=busy);
 }
-function resetTracking(){ points=[]; preview=null; frames=new Map(); renderPoints(); setButtons(); say('映像を止めて、服をタップしてください'); }
+function resetTracking(){ badge(''); points=[]; preview=null; frames=new Map(); renderPoints(); setButtons(); say('映像を止めて、服をタップしてください'); }
 
 async function loadTracker(delegate){
   if(!('Suspending' in WebAssembly)) throw new Error('この端末のブラウザは追跡機能に未対応です（iOS 27以降、または新しいChromeが必要）');
@@ -318,8 +340,9 @@ async function trackFrame(){
   if(!o || o.score<0 || !o.mask) return emptyMask;
   const src=o.mask, k=Math.min(1,384/Math.max(src.width,src.height));
   const w=Math.round(src.width*k), h=Math.round(src.height*k), data=new Uint8Array(w*h);
-  for(let y=0;y<h;y++){ const row=Math.floor(y/k)*src.width; for(let x=0;x<w;x++) data[y*w+x]=src.data[(row+Math.floor(x/k))*4]; }
-  return {w,h,data};
+  let any=false;
+  for(let y=0;y<h;y++){ const row=Math.floor(y/k)*src.width; for(let x=0;x<w;x++) if((data[y*w+x]=src.data[(row+Math.floor(x/k))*4])>127) any=true; }
+  return {w,h,data,lost:!any};
 }
 // GPUで失敗した端末はCPUに切り替えて1回だけやり直す
 async function withTracker(job){
@@ -341,7 +364,7 @@ async function addPoint(x,y){
   try{
     preview=await withTracker(async()=>{ say('服の形を判定中…'); startObject(); return trackFrame(); });
     uploadFrame(); showTracked(keyTime); draw();
-    say($('showMask').checked?'緑の範囲がよければ解析してください':'色の付いた範囲がよければ解析してください。足りない所は「追加」、はみ出しは「除外」');
+    say('緑の範囲がよければ解析してください。足りない所は「追加」、はみ出しは「除外」');
   }catch(err){ points.pop(); renderPoints(); fail(err); }
   busy=false; setButtons();
 }
@@ -369,6 +392,7 @@ async function analyze(both){
           await seekTo(i/fps);
           const m=await trackFrame(); frames.set(i,m);
           uploadFrame(); uploadBytes(m.data,m.w,m.h); draw(); $('points').hidden=true;
+          badge(m.lost?'対象を見失いました':'追跡中',m.lost);
           $('seek').value=video.currentTime/video.duration;
           const left=Math.ceil((performance.now()-began)/++done*(total-done)/1000);
           say(`解析中 ${done}/${total}コマ（残り約${left}秒）`);
@@ -377,7 +401,8 @@ async function analyze(both){
     });
     preview=null;
     await seekTo(keyTime);
-    say(cancelled?'中止しました。解析済みの部分は使えます':'解析できました。再生して確認してください。ずれた所で止めてタップし直し、「ここから先だけ」で修正できます');
+    const lostCount=[...frames.values()].filter(f=>f.lost).length;
+    say(cancelled?'中止しました。解析済みの部分は使えます':(lostCount?`${lostCount}コマで対象を見失っています。`:'')+'解析できました。再生して確認してください。ずれた所で止めてタップし直し、「ここから先だけ」で修正できます');
   }catch(err){ fail(err); }
   busy=false; setButtons(); process(false);
 }
@@ -388,7 +413,7 @@ $('clearPts').onclick=()=>{ resetTracking(); process(false); };
 document.querySelectorAll('[name=target]').forEach(x=>x.onchange=()=>{
   const tap=tapMode();
   $('tapBox').style.display=tap?'block':'none'; $('autoBox').hidden=tap;
-  if(tap){ $('pickOn').checked=false; video.pause(); renderPoints(); } else { $('points').hidden=true; maskData=null; }
+  if(tap){ $('pickOn').checked=false; video.pause(); renderPoints(); } else { $('points').hidden=true; maskData=null; badge(''); }
   process(false);
 });
 
@@ -450,6 +475,7 @@ canvas.addEventListener('click',e=>{
 document.querySelectorAll('.tabs button').forEach(btn=>btn.onclick=()=>{
   document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===btn));
   document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.tab===btn.dataset.tab));
+  if(video.paused && !busy) draw();
 });
 
 // 書き出し(再生しながら録画)
