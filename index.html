@@ -57,7 +57,9 @@ input[type=range]{height:28px;touch-action:pan-y}
 header{display:flex;align-items:center;gap:8px;padding:10px 16px 0}
 header h1{flex:1;padding:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pick{position:relative;margin:0;background:#3a6df0;border-radius:6px;padding:8px 12px;cursor:pointer;white-space:nowrap}
-.pick input{position:absolute;width:1px;height:1px;opacity:0}
+.pick{overflow:hidden}
+.pick input{display:none}
+#menuBtn{position:relative;z-index:1;margin-left:6px;min-width:44px;min-height:40px}
 #menuBtn{background:#2d313a;font-size:18px;padding:5px 12px}
 #menu{position:fixed;inset:0;background:#000a;z-index:10;display:flex;justify-content:flex-end}
 #menu[hidden]{display:none}
@@ -67,6 +69,9 @@ header h1{flex:1;padding:0;min-width:0;white-space:nowrap;overflow:hidden;text-o
 .menuHead{display:flex;justify-content:space-between;align-items:center}
 .note{font-size:12px;color:#9aa0ab}
 @media (max-width:760px){ header{padding:8px 8px 0} header h1{font-size:15px} }
+label.off{opacity:.4}
+#handle{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;background:#fffd;color:#111;font-size:13px;display:flex;align-items:center;justify-content:center;pointer-events:none;box-shadow:0 1px 4px #000a}
+#handle[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -84,7 +89,7 @@ header h1{flex:1;padding:0;min-width:0;white-space:nowrap;overflow:hidden;text-o
       <li><b>自動</b>：AIが服と判定した所すべてを調整します。</li>
       <li><b>タップ追跡</b>：選んだ服だけを解析して追いかけます。iPhoneはiOS 27以降が必要です。</li>
       <li>動画は端末内で処理され、アップロードされません。</li>
-      <li>AIは必要になった時に読み込みます。自動は動画を選んだ後、追跡は最初にタップした時（約37MB）です。</li>
+      <li>AIは必要になった時に読み込みます。自動は動画を選んだ後、追跡は「タップした服だけを追跡」を選んだ時（約37MB）です。</li>
     </ul>
     <h2>バージョン</h2>
     <p id="version"></p>
@@ -96,7 +101,7 @@ header h1{flex:1;padding:0;min-width:0;white-space:nowrap;overflow:hidden;text-o
 </div>
 <main>
 <section class="stage">
-  <div class="wrap"><canvas id="view" width="640" height="360"></canvas><div id="points"></div><div id="badge" hidden></div></div>
+  <div class="wrap"><canvas id="view" width="640" height="360"></canvas><div id="points"></div><div id="handle" hidden>◀▶</div><div id="badge" hidden></div></div>
   <div class="row">
     <button id="play" disabled>再生</button>
     <input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="再生位置">
@@ -105,24 +110,24 @@ header h1{flex:1;padding:0;min-width:0;white-space:nowrap;overflow:hidden;text-o
 </section>
 <aside class="panel">
   <div class="tabs" role="tablist">
-    <button role="tab" data-tab="adjust" aria-selected="true">補正</button>
-    <button role="tab" data-tab="target" aria-selected="false">対象</button>
+    <button role="tab" data-tab="target" aria-selected="true">対象</button>
+    <button role="tab" data-tab="adjust" aria-selected="false">補正</button>
     <button role="tab" data-tab="detect" aria-selected="false">検出</button>
     <button role="tab" data-tab="save" aria-selected="false">保存</button>
   </div>
-  <fieldset class="tab on" data-tab="adjust"><legend>服の補正</legend>
+  <fieldset class="tab" data-tab="adjust"><legend>服の補正</legend>
     <div class="chips" id="chips"></div>
     <div id="adjHead"><span id="adjName"></span><span id="adjVal"></span></div>
     <input type="range" id="adj" min="-100" max="100" value="0" aria-label="補正の量">
     <div class="row"><button id="resetOne">この項目を戻す</button><button id="resetAll">すべて戻す</button></div>
   </fieldset>
-  <fieldset class="tab" data-tab="target"><legend>対象の選び方</legend>
+  <fieldset class="tab on" data-tab="target"><legend>対象の選び方</legend>
     <label><input type="radio" name="target" value="auto" checked> 自動（AIが服と判定した所すべて）</label>
     <label><input type="radio" name="target" value="tap"> タップした服だけを追跡</label>
     <div id="tapBox">
       <div id="tapMsg">映像を止めて、服をタップしてください</div>
       <label><input type="checkbox" id="showSel" checked> 追跡中の範囲を緑で表示（このタブを開いている間）</label>
-      <label><input type="radio" name="pt" value="pos" checked> 追加（ここも服）　<input type="radio" name="pt" value="neg"> 除外（ここは違う）</label>
+      <label><input type="radio" name="pt" value="pos" checked> 追加　<input type="radio" name="pt" value="neg"> 除外</label>
       <label>解析の細かさ <select id="fps"><option value="10">速い (10コマ/秒)</option><option value="15" selected>標準 (15コマ/秒)</option><option value="30">細かい (30コマ/秒)</option></select></label>
       <div class="row"><button id="trackAll" disabled>動画全体を解析</button><button id="trackFwd" disabled>ここから先だけ</button></div>
       <div class="row"><button id="clearPts">選び直す</button><button id="cancel" disabled>中止</button></div>
@@ -134,7 +139,7 @@ header h1{flex:1;padding:0;min-width:0;white-space:nowrap;overflow:hidden;text-o
     <label>境界のぼかし <span></span><input type="range" id="soft" min="1" max="40" value="15"></label>
     <label>ちらつき抑制 <span></span><input type="range" id="smooth" min="0" max="80" value="30"></label>
     <label><input type="checkbox" id="showMask"> 検出範囲を表示</label>
-    <label><input type="checkbox" id="before"> 元の映像と比較（左半分が元）</label>
+    <label><input type="checkbox" id="before"> 元の映像と比較（左が元・線をドラッグで移動）</label>
   </fieldset>
   <fieldset class="tab" data-tab="save"><legend>書き出し</legend>
     <button id="export" disabled>最初から録画して保存</button>
@@ -144,7 +149,7 @@ header h1{flex:1;padding:0;min-width:0;white-space:nowrap;overflow:hidden;text-o
 <video id="video" playsinline preload="auto" style="display:none"></video>
 <script type="module">
 const $ = id => document.getElementById(id);
-const VERSION='v9';
+const VERSION='v10';
 const logs=[];
 function log(msg){
   logs.push(`${new Date().toTimeString().slice(0,8)} ${String(msg).slice(0,300)}`);
@@ -165,7 +170,7 @@ $('copyLog').onclick=async()=>{
   catch{ t.focus(); t.select(); document.execCommand('copy'); }
   $('copied').textContent='コピーしました'; setTimeout(()=>$('copied').textContent='',2000);
 };
-$('version').textContent=`${VERSION}（2026-12-27 12:31）`;
+$('version').textContent=`${VERSION}（2026-12-27 12:41）`;
 function openMenu(open){ $('menu').hidden=!open; $('menuBtn').setAttribute('aria-expanded',open); if(open){ const t=$('logText'); t.scrollTop=t.scrollHeight; } }
 $('menuBtn').onclick=()=>openMenu(true);
 $('menuClose').onclick=()=>openMenu(false);
@@ -187,7 +192,7 @@ precision highp float;
 in vec2 uv; out vec4 o;
 uniform sampler2D frame, mask;
 uniform int showMask, before, outline;
-uniform float th, soft;
+uniform float th, soft, split;
 uniform float adj[9]; // 露出,ブリリアンス,ハイライト,シャドウ,コントラスト,明るさ,ブラックポイント,彩度,色合い (-1〜1)
 float luma(vec3 c){ return dot(c,vec3(.299,.587,.114)); }
 vec3 adjust(vec3 c){
@@ -235,8 +240,8 @@ void main(){
     outc=mix(outc, vec3(0.,1.,.4), m*.35);
     if(hi-lo>.5) outc=vec3(.2,1.,.45);
   }
-  if(before==1 && uv.x<.5) outc=src;
-  if(before==1 && abs(uv.x-.5)<.0015) outc=vec3(1.);
+  if(before==1 && uv.x<split) outc=src;
+  if(before==1 && abs(uv.x-split)<.0025) outc=vec3(1.);
   o=vec4(outc,1);
 }`;
 function shader(type, src){
@@ -285,8 +290,17 @@ function uploadMask(){
   for(let i=0;i<bytes.length;i++) bytes[i]=maskData[i]*255;
   uploadBytes(bytes,maskW,maskH);
 }
+let split=.5;
+function placeHandle(){
+  const on=hasVideo && $('before').checked && !recorder;
+  $('handle').hidden=!on;
+  canvas.style.touchAction=on?'none':'';   // 比較中はドラッグで画面がスクロールしないようにする
+  if(on){ $('handle').style.left=(canvas.offsetLeft+split*canvas.clientWidth)+'px'; $('handle').style.top=(canvas.offsetTop+canvas.clientHeight/2)+'px'; }
+}
 function draw(){
+  placeHandle();
   if(!hasVideo) return;
+  gl.useProgram(prog); gl.uniform1f(U('split'),split);
   gl.viewport(0,0,canvas.width,canvas.height); gl.useProgram(prog);
   gl.uniform1i(U('frame'),0); gl.uniform1i(U('mask'),1);
   gl.uniform1i(U('showMask'),$('showMask').checked);
@@ -356,6 +370,8 @@ function renderPoints(){
   $('points').hidden=false;
 }
 function setButtons(){
+  const waiting=!tracker || modelLoading;
+  for(const el of [$('showSel'), ...document.querySelectorAll('[name=pt]')]){ el.disabled=waiting; el.closest('label').classList.toggle('off',waiting); }
   const ok=points.some(p=>!p.neg) && !preview?.lost;
   $('trackAll').disabled=$('trackFwd').disabled=busy||!ok;
   $('cancel').disabled=!busy; $('clearPts').disabled=busy;
@@ -386,7 +402,21 @@ function reportGPU(){
   gpuReport=`GPU調査: ${navigator.gpu?'WebGPUあり':'WebGPUなし'} / shader ${gpuLog.shaders}個 / 修正${gpuLog.fixed}個 / エラー ${gpuLog.errors.join(' | ')||'なし'}`;
   $('gpuDiag').textContent=gpuReport; log(gpuReport);
 }
+let modelLoading=false, trackerLoading=null;
 async function loadTracker(delegate){
+  modelLoading=true; setButtons();
+  try{ await createTracker(delegate); } finally{ modelLoading=false; setButtons(); }
+}
+// 追跡モードを選んだ時点で読み込む(他のモデルの読み込みとは同時に行わない)
+function prepareTracker(){
+  if(tracker || trackerLoading) return;
+  trackerLoading=(async()=>{
+    try{ await loading; await loadTracker('GPU'); if(!points.length) say('映像を止めて、服をタップしてください'); }
+    catch(err){ fail(err); }
+    trackerLoading=null;
+  })();
+}
+async function createTracker(delegate){
   log('追跡モデルを読み込み: '+delegate);
   if(!('Suspending' in WebAssembly)) throw new Error('この端末のブラウザは追跡機能に未対応です（iOS 27以降、または新しいChromeが必要）');
   say('追跡用AIを読み込み中…（初回は約37MB）');
@@ -437,7 +467,8 @@ async function withTracker(job){
 function fail(err){ console.error(err); log('追跡失敗: '+(err?.stack||err)); say('追跡できませんでした: '+(err?.message||err)); }
 
 async function addPoint(x,y){
-  if(busy) return;
+  if(busy || modelLoading) return;
+  if(trackerLoading) return;
   video.pause();
   const neg=document.querySelector('[name=pt]:checked').value==='neg';
   if(Math.abs(video.currentTime-keyTime)>.02) points=[];
@@ -508,7 +539,7 @@ $('clearPts').onclick=()=>{ resetTracking(); process(false); };
 document.querySelectorAll('[name=target]').forEach(x=>x.onchange=()=>{
   const tap=tapMode();
   $('tapBox').style.display=tap?'block':'none';
-  if(tap){ video.pause(); renderPoints(); } else { $('points').hidden=true; maskData=null; badge(''); if(hasVideo) loadSegmenter(); }
+  if(tap){ video.pause(); renderPoints(); if(hasVideo) prepareTracker(); } else { $('points').hidden=true; maskData=null; badge(''); if(hasVideo) loadSegmenter(); }
   process(false);
 });
 
@@ -530,7 +561,7 @@ video.addEventListener('loadedmetadata',async()=>{
 video.addEventListener('loadeddata',()=>{
   const s=Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));
   canvas.width=Math.round(video.videoWidth*s); canvas.height=Math.round(video.videoHeight*s);
-  hasVideo=true; maskData=null; resetTracking(); log(`動画 ${video.videoWidth}x${video.videoHeight} ${video.duration.toFixed(1)}秒`); statusEl.textContent=''; if(!tapMode()) loadSegmenter();
+  hasVideo=true; maskData=null; resetTracking(); log(`動画 ${video.videoWidth}x${video.videoHeight} ${video.duration.toFixed(1)}秒`); statusEl.textContent=''; if(tapMode()) prepareTracker(); else loadSegmenter();
   $('play').disabled=$('export').disabled=false;
   process(false);
 });
@@ -543,8 +574,26 @@ document.querySelector('.panel').addEventListener('input',e=>{
 });
 function labels(){ document.querySelectorAll('input[type=range]').forEach(r=>{ const s=r.id!=='adj' && r.parentElement.querySelector('span'); if(s) s.textContent=r.value; }); }
 labels();
+// 比較の境界線をドラッグで移動する。追跡モードでは線の近くだけをつかめる(他の場所は服の指定)
+let dragging=false, dragged=false;
+function moveSplit(e){
+  const r=canvas.getBoundingClientRect();
+  split=Math.min(Math.max((e.clientX-r.left)/r.width,0),1); draw();
+}
+canvas.addEventListener('pointerdown',e=>{
+  dragged=false;
+  if(!hasVideo || !$('before').checked || recorder) return;
+  const r=canvas.getBoundingClientRect();
+  if(tapMode() && Math.abs(e.clientX-r.left-split*r.width)>28) return;
+  dragging=dragged=true; canvas.setPointerCapture(e.pointerId); moveSplit(e);
+});
+canvas.addEventListener('pointermove',e=>{ if(dragging) moveSplit(e); });
+for(const t of ['pointerup','pointercancel']) canvas.addEventListener(t,()=>dragging=false);
+addEventListener('resize',placeHandle);
+
 // 映像のタップは、追跡モードで服を指定するときに使う
 canvas.addEventListener('click',e=>{
+  if(dragged){ dragged=false; return; }
   if(!hasVideo || video.readyState<2 || !tapMode()) return;
   const r=canvas.getBoundingClientRect();
   addPoint(Math.min(Math.max((e.clientX-r.left)/r.width,0),.999), Math.min(Math.max((e.clientY-r.top)/r.height,0),.999));
@@ -590,6 +639,7 @@ function loadSegmenter(){
   if(segmenter || loading) return loading;
   statusEl.textContent='AIモデルを読み込み中…'; log('自動判定モデル 読み込み開始');
   return loading=(async()=>{
+await trackerLoading;
 let step='';
 try{
   step='ライブラリ(cdn.jsdelivr.net)';
