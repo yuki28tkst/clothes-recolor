@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>服の色変えスタジオ</title>
 <style>
 *{box-sizing:border-box}
@@ -21,13 +21,32 @@ button:disabled{opacity:.4;cursor:default}
 .row{display:flex;gap:8px;align-items:center;margin-top:8px}
 #status{font-size:13px;color:#ffcf66;margin:8px 0;min-height:1.2em}
 #swatch{width:22px;height:22px;border-radius:4px;border:1px solid #666}
+.tabs{display:flex;gap:4px;margin:10px 0 4px}
+.tabs button{flex:1;background:#2d313a;padding:10px 4px}
+.tabs button[aria-selected=true]{background:#3a6df0}
+.tab{display:none}
+.tab.on{display:block}
+canvas{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.wrap{position:relative}
+#dot{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border:3px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000;pointer-events:none;display:none}
+input[type=range]{height:28px;touch-action:pan-y}
+@media (max-width:760px){
+  body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
+  h1{font-size:15px;padding:8px 12px 0}
+  main{flex:1;min-height:0;flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:6px;padding:8px}
+  .stage{flex:none}
+  canvas{max-height:40vh;max-height:40dvh}
+  #status{margin:4px 0;min-height:0}
+  .panel{flex:1;min-height:0;max-width:none;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 12px 12px}
+  .tabs{position:sticky;top:0;background:#202329;padding:8px 0;margin:0;z-index:1}
+}
 </style>
 </head>
 <body>
 <h1>服の色変えスタジオ</h1>
 <main>
 <section class="stage">
-  <canvas id="view" width="640" height="360"></canvas>
+  <div class="wrap"><canvas id="view" width="640" height="360"></canvas><div id="dot"></div></div>
   <div class="row">
     <button id="play" disabled>再生</button>
     <input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="再生位置">
@@ -35,8 +54,14 @@ button:disabled{opacity:.4;cursor:default}
   <div id="status">AIモデルを読み込み中…</div>
 </section>
 <aside class="panel">
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="color" aria-selected="true">色</button>
+    <button role="tab" data-tab="target" aria-selected="false">対象</button>
+    <button role="tab" data-tab="detect" aria-selected="false">検出</button>
+    <button role="tab" data-tab="save" aria-selected="false">保存</button>
+  </div>
   <label>動画ファイル<br><input type="file" id="file" accept="video/*"></label>
-  <fieldset><legend>色の調整</legend>
+  <fieldset class="tab on" data-tab="color"><legend>色の調整</legend>
     <label><input type="radio" name="mode" value="0" checked> 色相をずらす</label>
     <label><input type="radio" name="mode" value="1"> 指定した色に染める</label>
     <label>色相シフト <span></span><input type="range" id="hue" min="-180" max="180" value="90"></label>
@@ -44,19 +69,19 @@ button:disabled{opacity:.4;cursor:default}
     <label>彩度 <span></span><input type="range" id="sat" min="0" max="200" value="100"></label>
     <label>明るさ <span></span><input type="range" id="bri" min="30" max="200" value="100"></label>
   </fieldset>
-  <fieldset><legend>対象の絞り込み</legend>
-    <label><input type="checkbox" id="pickOn"> クリックした色の服だけ変える</label>
-    <div class="row"><div id="swatch"></div><span style="font-size:12px">映像上の服をクリックして色を選択</span></div>
+  <fieldset class="tab" data-tab="target"><legend>対象の絞り込み</legend>
+    <label><input type="checkbox" id="pickOn"> タップした色の服だけ変える</label>
+    <div class="row"><div id="swatch"></div><span style="font-size:12px">上の映像の服をタップして色を選択</span></div>
     <label>色の許容範囲 <span></span><input type="range" id="tol" min="2" max="60" value="18"></label>
   </fieldset>
-  <fieldset><legend>検出の調整</legend>
+  <fieldset class="tab" data-tab="detect"><legend>検出の調整</legend>
     <label>判定のしきい値 <span></span><input type="range" id="th" min="10" max="90" value="50"></label>
     <label>境界のぼかし <span></span><input type="range" id="soft" min="1" max="40" value="15"></label>
     <label>ちらつき抑制 <span></span><input type="range" id="smooth" min="0" max="80" value="30"></label>
     <label><input type="checkbox" id="showMask"> 検出範囲を表示</label>
     <label><input type="checkbox" id="before"> 元の映像と比較（左半分が元）</label>
   </fieldset>
-  <fieldset><legend>書き出し</legend>
+  <fieldset class="tab" data-tab="save"><legend>書き出し</legend>
     <button id="export" disabled>最初から録画して保存</button>
   </fieldset>
 </aside>
@@ -212,16 +237,30 @@ document.querySelector('.panel').addEventListener('input',e=>{
 });
 function labels(){ document.querySelectorAll('input[type=range]').forEach(r=>{ const s=r.parentElement.querySelector('span'); if(s) s.textContent=r.value; }); }
 labels();
-canvas.onclick=e=>{
-  if(!hasVideo) return;
-  const r=canvas.getBoundingClientRect(), tmp=document.createElement('canvas');
-  tmp.width=canvas.width; tmp.height=canvas.height;
-  const x=tmp.getContext('2d'); x.drawImage(video,0,0,tmp.width,tmp.height);
-  const d=x.getImageData((e.clientX-r.left)/r.width*tmp.width,(e.clientY-r.top)/r.height*tmp.height,1,1).data;
+// タップ位置の色は、描画に使っている映像テクスチャから直接読む(iOSでも同じ色が取れる)
+const fbo=gl.createFramebuffer();
+canvas.addEventListener('click',e=>{
+  if(!hasVideo || video.readyState<2) return;
+  const r=canvas.getBoundingClientRect();
+  const u=Math.min(Math.max((e.clientX-r.left)/r.width,0),.999), v=Math.min(Math.max((e.clientY-r.top)/r.height,0),.999);
+  uploadFrame();
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,frameTex,0);
+  const d=new Uint8Array(4);
+  gl.readPixels(Math.floor(u*video.videoWidth),Math.floor(v*video.videoHeight),1,1,gl.RGBA,gl.UNSIGNED_BYTE,d);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
   pickColor=[d[0]/255,d[1]/255,d[2]/255];
   $('swatch').style.background=`rgb(${d[0]},${d[1]},${d[2]})`;
-  $('pickOn').checked=true; if(video.paused) draw();
-};
+  $('pickOn').checked=true;
+  const dot=$('dot'); dot.style.left=(canvas.offsetLeft+u*r.width)+'px'; dot.style.top=(canvas.offsetTop+v*r.height)+'px';
+  dot.style.background=$('swatch').style.background; dot.style.display='block';
+  setTimeout(()=>dot.style.display='none',900);
+  draw();
+});
+document.querySelectorAll('.tabs button').forEach(btn=>btn.onclick=()=>{
+  document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===btn));
+  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.tab===btn.dataset.tab));
+});
 
 // 書き出し(再生しながら録画)
 let audioCtx, audioDest;
