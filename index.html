@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>服の色変えスタジオ</title>
+<title>AI色彩調整アプリ</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,sans-serif;background:#15171b;color:#e8e8ea}
@@ -76,7 +76,7 @@ label.off{opacity:.4}
 </head>
 <body>
 <header>
-  <h1>服の色変えスタジオ</h1>
+  <h1>AI色彩調整アプリ</h1>
   <label class="pick">動画を選ぶ<input type="file" id="file" accept="video/*"></label>
   <button id="menuBtn" aria-label="メニュー" aria-expanded="false">☰</button>
 </header>
@@ -149,7 +149,7 @@ label.off{opacity:.4}
 <video id="video" playsinline preload="auto" style="display:none"></video>
 <script type="module">
 const $ = id => document.getElementById(id);
-const VERSION='v10';
+const VERSION='v11';
 const logs=[];
 function log(msg){
   logs.push(`${new Date().toTimeString().slice(0,8)} ${String(msg).slice(0,300)}`);
@@ -170,7 +170,7 @@ $('copyLog').onclick=async()=>{
   catch{ t.focus(); t.select(); document.execCommand('copy'); }
   $('copied').textContent='コピーしました'; setTimeout(()=>$('copied').textContent='',2000);
 };
-$('version').textContent=`${VERSION}（2026-12-27 12:41）`;
+$('version').textContent=`${VERSION}（2026-12-27 12:53）`;
 function openMenu(open){ $('menu').hidden=!open; $('menuBtn').setAttribute('aria-expanded',open); if(open){ const t=$('logText'); t.scrollTop=t.scrollHeight; } }
 $('menuBtn').onclick=()=>openMenu(true);
 $('menuClose').onclick=()=>openMenu(false);
@@ -411,7 +411,7 @@ async function loadTracker(delegate){
 function prepareTracker(){
   if(tracker || trackerLoading) return;
   trackerLoading=(async()=>{
-    try{ await loading; await loadTracker('GPU'); if(!points.length) say('映像を止めて、服をタップしてください'); }
+    try{ await loading; await loadTracker('GPU'); if(!points.length) say('先頭の映像で服をタップしてください'); }
     catch(err){ fail(err); }
     trackerLoading=null;
   })();
@@ -498,21 +498,28 @@ function seekTo(t){
     video.addEventListener('seeked',()=>res(),{once:true}); video.currentTime=t;
   });
 }
-async function analyze(both){
+async function analyze(whole){
   if(busy) return;
-  video.pause(); busy=true; cancelled=false; setButtons();
+  video.pause();
+  // 全体解析は先頭から順に行う。追跡の起点はタップしたコマなので、途中で指定した場合は先頭で指定し直す
+  if(whole && keyTime>.05){
+    points=[]; preview=null; renderPoints(); setButtons();
+    await seekTo(0); keyTime=0; process(false);
+    say('全体解析は先頭から行います。先頭に移動したので、服をもう一度タップしてから「動画全体を解析」を押してください');
+    return;
+  }
+  busy=true; cancelled=false; setButtons();
+  if(whole) frames=new Map();
   busyAnalyzing=true; tracked=0; const analyzeBegan=performance.now(); log('解析開始');
   const fps=+$('fps').value;
   if(fps!==trackFps){ frames=new Map(); trackFps=fps; }
   const last=Math.max(0,Math.floor((video.duration-.001)*fps)), k=Math.min(last,Math.round(keyTime*fps));
-  const passes=[[k,last,1]]; if(both && k>0) passes.push([k,0,-1]);
-  const total=passes.reduce((n,[a,b])=>n+Math.abs(b-a)+1,0);
+  const total=last-k+1;
   try{
     await withTracker(async()=>{
       let done=0; const began=performance.now();
-      for(const [from,to,step] of passes){
-        await seekTo(keyTime); startObject(); await trackFrame();   // 選んだコマを起点にする
-        for(let i=from; step>0?i<=to:i>=to; i+=step){
+      await seekTo(keyTime); startObject(); await trackFrame();   // タップしたコマで対象を登録
+      for(let i=k;i<=last;i++){
           if(cancelled) return;
           await seekTo(i/fps);
           const m=await trackFrame(); frames.set(i,m);
@@ -521,7 +528,6 @@ async function analyze(both){
           $('seek').value=video.currentTime/video.duration;
           const left=Math.ceil((performance.now()-began)/++done*(total-done)/1000);
           say(`解析中 ${done}/${total}コマ（残り約${left}秒）`);
-        }
       }
     });
     preview=null;
@@ -539,7 +545,7 @@ $('clearPts').onclick=()=>{ resetTracking(); process(false); };
 document.querySelectorAll('[name=target]').forEach(x=>x.onchange=()=>{
   const tap=tapMode();
   $('tapBox').style.display=tap?'block':'none';
-  if(tap){ video.pause(); renderPoints(); if(hasVideo) prepareTracker(); } else { $('points').hidden=true; maskData=null; badge(''); if(hasVideo) loadSegmenter(); }
+  if(tap){ video.pause(); renderPoints(); if(hasVideo){ if(!frames.size){ points=[]; keyTime=0; video.currentTime=0; } prepareTracker(); } } else { $('points').hidden=true; maskData=null; badge(''); if(hasVideo) loadSegmenter(); }
   process(false);
 });
 
