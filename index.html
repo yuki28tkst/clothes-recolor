@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>服の色変えスタジオ</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#15171b;color:#e8e8ea}
+main{display:flex;flex-wrap:wrap;gap:16px;padding:16px;align-items:flex-start}
+.stage{flex:1 1 560px;min-width:0}
+.panel{flex:1 0 280px;max-width:360px;background:#202329;border-radius:10px;padding:14px}
+canvas{display:block;max-width:100%;max-height:72vh;margin:auto;background:#000;border-radius:8px;cursor:crosshair}
+h1{font-size:18px;margin:0;padding:14px 16px 0}
+fieldset{border:0;border-top:1px solid #363a43;margin:12px 0 0;padding:10px 0 0}
+legend{font-size:13px;color:#9aa0ab;padding-right:6px}
+label{display:block;font-size:13px;margin:8px 0}
+input[type=range]{width:100%}
+button{background:#3a6df0;color:#fff;border:0;border-radius:6px;padding:8px 12px;cursor:pointer;white-space:nowrap}
+button:disabled{opacity:.4;cursor:default}
+.row{display:flex;gap:8px;align-items:center;margin-top:8px}
+#status{font-size:13px;color:#ffcf66;margin:8px 0;min-height:1.2em}
+#swatch{width:22px;height:22px;border-radius:4px;border:1px solid #666}
+</style>
+</head>
+<body>
+<h1>服の色変えスタジオ</h1>
+<main>
+<section class="stage">
+  <canvas id="view" width="640" height="360"></canvas>
+  <div class="row">
+    <button id="play" disabled>再生</button>
+    <input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="再生位置">
+  </div>
+  <div id="status">AIモデルを読み込み中…</div>
+</section>
+<aside class="panel">
+  <label>動画ファイル<br><input type="file" id="file" accept="video/*"></label>
+  <fieldset><legend>色の調整</legend>
+    <label><input type="radio" name="mode" value="0" checked> 色相をずらす</label>
+    <label><input type="radio" name="mode" value="1"> 指定した色に染める</label>
+    <label>色相シフト <span></span><input type="range" id="hue" min="-180" max="180" value="90"></label>
+    <label>染める色 <input type="color" id="tint" value="#d0324a"></label>
+    <label>彩度 <span></span><input type="range" id="sat" min="0" max="200" value="100"></label>
+    <label>明るさ <span></span><input type="range" id="bri" min="30" max="200" value="100"></label>
+  </fieldset>
+  <fieldset><legend>対象の絞り込み</legend>
+    <label><input type="checkbox" id="pickOn"> クリックした色の服だけ変える</label>
+    <div class="row"><div id="swatch"></div><span style="font-size:12px">映像上の服をクリックして色を選択</span></div>
+    <label>色の許容範囲 <span></span><input type="range" id="tol" min="2" max="60" value="18"></label>
+  </fieldset>
+  <fieldset><legend>検出の調整</legend>
+    <label>判定のしきい値 <span></span><input type="range" id="th" min="10" max="90" value="50"></label>
+    <label>境界のぼかし <span></span><input type="range" id="soft" min="1" max="40" value="15"></label>
+    <label>ちらつき抑制 <span></span><input type="range" id="smooth" min="0" max="80" value="30"></label>
+    <label><input type="checkbox" id="showMask"> 検出範囲を表示</label>
+    <label><input type="checkbox" id="before"> 元の映像と比較（左半分が元）</label>
+  </fieldset>
+  <fieldset><legend>書き出し</legend>
+    <button id="export" disabled>最初から録画して保存</button>
+  </fieldset>
+</aside>
+</main>
+<video id="video" playsinline preload="auto" style="display:none"></video>
+<script type="module">
+const $ = id => document.getElementById(id);
+const video = $('video'), canvas = $('view'), statusEl = $('status');
+const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite';
+const CLOTHES = 4;
+
+const gl = canvas.getContext('webgl2', {preserveDrawingBuffer:true});
+if (!gl) { statusEl.textContent = 'このブラウザはWebGL2に対応していません'; throw new Error('no webgl2'); }
+const VS = `#version 300 es
+out vec2 uv;
+void main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); uv=vec2(p.x,1.0-p.y); gl_Position=vec4(p*2.0-1.0,0,1); }`;
+const FS = `#version 300 es
+precision highp float;
+in vec2 uv; out vec4 o;
+uniform sampler2D frame, mask;
+uniform int mode, pickOn, showMask, before;
+uniform float hue, sat, bri, tol, th, soft;
+uniform vec3 tint, pick;
+vec3 rgb2hsv(vec3 c){
+  vec4 K=vec4(0.,-1./3.,2./3.,-1.);
+  vec4 p=mix(vec4(c.bg,K.wz),vec4(c.gb,K.xy),step(c.b,c.g));
+  vec4 q=mix(vec4(p.xyw,c.r),vec4(c.r,p.yzx),step(p.x,c.r));
+  float d=q.x-min(q.w,q.y);
+  return vec3(abs(q.z+(q.w-q.y)/(6.*d+1e-10)), d/(q.x+1e-10), q.x);
+}
+vec3 hsv2rgb(vec3 c){
+  vec3 p=abs(fract(c.xxx+vec3(1.,2./3.,1./3.))*6.-3.);
+  return c.z*mix(vec3(1.),clamp(p-1.,0.,1.),c.y);
+}
+float luma(vec3 c){ return dot(c,vec3(.299,.587,.114)); }
+vec2 chroma(vec3 c){ float y=luma(c); return vec2(c.b-y, c.r-y); }
+void main(){
+  vec3 src=texture(frame,uv).rgb;
+  float m=smoothstep(th-soft, th+soft, texture(mask,uv).r);
+  if(pickOn==1){
+    float d=length(chroma(src)-chroma(pick)) + 0.25*abs(luma(src)-luma(pick));
+    m*=1.0-smoothstep(tol, tol*1.5, d);
+  }
+  vec3 c;
+  if(mode==0){
+    vec3 h=rgb2hsv(src); h.x=fract(h.x+hue); h.y=clamp(h.y*sat,0.,1.); h.z=clamp(h.z*bri,0.,1.);
+    c=hsv2rgb(h);
+  } else {
+    // 元の輝度(しわ・陰影)を保ったまま色だけ置き換える
+    float y=luma(src), ty=luma(tint);
+    c = y<ty ? tint*(y/max(ty,1e-3)) : mix(tint, vec3(1.), (y-ty)/max(1.-ty,1e-3));
+    c = clamp(mix(vec3(luma(c)), c, sat)*bri, 0., 1.);
+  }
+  vec3 outc=mix(src,c,m);
+  if(showMask==1) outc=mix(src, vec3(0.,1.,.4), m*.65);
+  if(before==1 && uv.x<.5) outc=src;
+  if(before==1 && abs(uv.x-.5)<.0015) outc=vec3(1.);
+  o=vec4(outc,1);
+}`;
+function shader(type, src){
+  const s=gl.createShader(type); gl.shaderSource(s,src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog=gl.createProgram();
+gl.attachShader(prog,shader(gl.VERTEX_SHADER,VS));
+gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,FS));
+gl.linkProgram(prog);
+const U = n => gl.getUniformLocation(prog,n);
+function texture(unit){
+  const t=gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0+unit); gl.bindTexture(gl.TEXTURE_2D,t);
+  for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,k,v);
+  return t;
+}
+const frameTex=texture(0), maskTex=texture(1);
+
+let segmenter=null, maskData=null, maskW=1, maskH=1, pickColor=[1,1,1], hasVideo=false, recorder=null;
+
+function uploadFrame(){
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,frameTex);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
+}
+function uploadMask(){
+  const bytes=new Uint8Array(maskData.length);
+  for(let i=0;i<bytes.length;i++) bytes[i]=maskData[i]*255;
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,maskTex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,maskW,maskH,0,gl.RED,gl.UNSIGNED_BYTE,bytes);
+}
+const hex = h => [1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
+function draw(){
+  if(!hasVideo) return;
+  gl.viewport(0,0,canvas.width,canvas.height); gl.useProgram(prog);
+  gl.uniform1i(U('frame'),0); gl.uniform1i(U('mask'),1);
+  gl.uniform1i(U('mode'),+document.querySelector('[name=mode]:checked').value);
+  gl.uniform1i(U('pickOn'),$('pickOn').checked); gl.uniform1i(U('showMask'),$('showMask').checked);
+  gl.uniform1i(U('before'),$('before').checked && !recorder);
+  gl.uniform1f(U('hue'),$('hue').value/360); gl.uniform1f(U('sat'),$('sat').value/100);
+  gl.uniform1f(U('bri'),$('bri').value/100); gl.uniform1f(U('tol'),$('tol').value/100);
+  gl.uniform1f(U('th'),$('th').value/100); gl.uniform1f(U('soft'),$('soft').value/100);
+  gl.uniform3fv(U('tint'),hex($('tint').value)); gl.uniform3fv(U('pick'),pickColor);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+// 同じフレームに対して「検出」と「描画」を行うので、色の範囲がずれない
+function process(blend){
+  if(!hasVideo || video.readyState<2) return;
+  uploadFrame();
+  if(segmenter){
+    segmenter.segmentForVideo(video, performance.now(), result=>{
+      const m=result.confidenceMasks[CLOTHES], data=m.getAsFloat32Array();
+      const k = blend ? $('smooth').value/100 : 0;
+      if(!maskData || maskData.length!==data.length){ maskData=Float32Array.from(data); maskW=m.width; maskH=m.height; }
+      else for(let i=0;i<data.length;i++) maskData[i]=maskData[i]*k+data[i]*(1-k);
+    });
+    uploadMask();
+  }
+  draw();
+}
+
+const useRVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+function loop(){
+  if(video.paused || video.ended) return;
+  process(true); $('seek').value=video.currentTime/video.duration;
+  useRVFC ? video.requestVideoFrameCallback(loop) : requestAnimationFrame(loop);
+}
+video.addEventListener('playing',()=>{ $('play').textContent='一時停止'; useRVFC ? video.requestVideoFrameCallback(loop) : loop(); });
+video.addEventListener('pause',()=>$('play').textContent='再生');
+video.addEventListener('seeked',()=>{ if(video.paused) process(false); });
+// iOSのSafariは再生するまで映像を読み込まないことがあるため、無音で一瞬だけ再生する
+video.addEventListener('loadedmetadata',async()=>{
+  video.muted=true;
+  try{ await video.play(); video.pause(); video.currentTime=0; }catch{}
+  video.muted=false;
+});
+video.addEventListener('loadeddata',()=>{
+  const s=Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));
+  canvas.width=Math.round(video.videoWidth*s); canvas.height=Math.round(video.videoHeight*s);
+  hasVideo=true; maskData=null; if(segmenter) statusEl.textContent='';
+  $('play').disabled=$('export').disabled=false;
+  process(false);
+});
+video.addEventListener('error',()=>statusEl.textContent='この動画は開けません。MP4(H.264)かWebMを試してください');
+$('file').onchange=e=>{ const f=e.target.files[0]; if(!f) return; if(video.src) URL.revokeObjectURL(video.src); hasVideo=false; video.src=URL.createObjectURL(f); video.load(); };
+$('play').onclick=()=>video.paused ? video.play() : video.pause();
+$('seek').oninput=e=>{ video.currentTime=e.target.value*video.duration; };
+document.querySelector('.panel').addEventListener('input',e=>{
+  if(e.target.id==='file') return;
+  if(e.target.id==='hue') document.querySelector('[name=mode][value="0"]').checked=true;
+  if(e.target.id==='tint') document.querySelector('[name=mode][value="1"]').checked=true;
+  labels(); if(video.paused) draw();
+});
+function labels(){ document.querySelectorAll('input[type=range]').forEach(r=>{ const s=r.parentElement.querySelector('span'); if(s) s.textContent=r.value; }); }
+labels();
+canvas.onclick=e=>{
+  if(!hasVideo) return;
+  const r=canvas.getBoundingClientRect(), tmp=document.createElement('canvas');
+  tmp.width=canvas.width; tmp.height=canvas.height;
+  const x=tmp.getContext('2d'); x.drawImage(video,0,0,tmp.width,tmp.height);
+  const d=x.getImageData((e.clientX-r.left)/r.width*tmp.width,(e.clientY-r.top)/r.height*tmp.height,1,1).data;
+  pickColor=[d[0]/255,d[1]/255,d[2]/255];
+  $('swatch').style.background=`rgb(${d[0]},${d[1]},${d[2]})`;
+  $('pickOn').checked=true; if(video.paused) draw();
+};
+
+// 書き出し(再生しながら録画)
+let audioCtx, audioDest;
+$('export').onclick=async()=>{
+  if(!window.MediaRecorder){ statusEl.textContent='このブラウザは録画に対応していません'; return; }
+  if(!audioCtx){
+    audioCtx=new AudioContext(); audioDest=audioCtx.createMediaStreamDestination();
+    const node=audioCtx.createMediaElementSource(video); node.connect(audioDest); node.connect(audioCtx.destination);
+  }
+  await audioCtx.resume();
+  video.pause();
+  await new Promise(res=>{ if(video.currentTime===0) return res(); video.addEventListener('seeked',res,{once:true}); video.currentTime=0; });
+  const stream=canvas.captureStream(30);
+  audioDest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+  const type=['video/mp4;codecs=avc1,mp4a','video/webm;codecs=vp9,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+  const chunks=[];
+  recorder=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:12e6});
+  recorder.ondataavailable=e=>chunks.push(e.data);
+  recorder.onstop=()=>{
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob(chunks,{type}));
+    a.download='recolored.'+(type.includes('mp4')?'mp4':'webm'); a.click();
+    recorder=null; $('export').disabled=false; statusEl.textContent='保存しました';
+  };
+  $('export').disabled=true; statusEl.textContent='録画中… 終わるまでこのタブを表示したままにしてください';
+  process(false); recorder.start(1000);
+  video.addEventListener('ended',()=>recorder&&recorder.stop(),{once:true});
+  video.play();
+};
+
+let step='';
+try{
+  step='ライブラリ(cdn.jsdelivr.net)';
+  const {ImageSegmenter, FilesetResolver} = await import(CDN+'/vision_bundle.mjs');
+  const fileset = await FilesetResolver.forVisionTasks(CDN+'/wasm');
+  // iOSのGPU処理はカテゴリがずれる報告があるためCPUを使う
+  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+  step='AIモデル(storage.googleapis.com)';
+  const make = delegate => ImageSegmenter.createFromOptions(fileset,{
+    baseOptions:{modelAssetPath:MODEL, delegate}, runningMode:'VIDEO',
+    outputConfidenceMasks:true, outputCategoryMask:false });
+  try { segmenter = await make(ios?'CPU':'GPU'); } catch { segmenter = await make('CPU'); }
+  statusEl.textContent='準備完了。動画ファイルを選んでください';
+  if(video.paused) process(false);
+}catch(err){
+  console.error(err);
+  statusEl.textContent=`読み込み失敗: ${step} / ${err?.message || err}。アプリ内プレビューではなく、ファイルを保存してChromeかEdgeで開いてください`;
+}
+</script>
+</body>
+</html>
