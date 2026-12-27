@@ -54,10 +54,12 @@ input[type=range]{height:28px;touch-action:pan-y}
 #badge.lost{background:#c62f36}
 #badge[hidden]{display:none}
 #diag{font-size:11px;color:#9aa0ab;margin:6px 0;word-break:break-all}
+#logText{width:100%;height:220px;background:#101216;color:#cfd3da;border:1px solid #363a43;border-radius:6px;font:11px/1.5 ui-monospace,monospace;padding:6px}
+.tabs button{white-space:nowrap;padding-left:2px;padding-right:2px;font-size:13px}
 </style>
 </head>
 <body>
-<h1>服の色変えスタジオ <small style="font-size:11px;font-weight:normal;color:#9aa0ab">v6（2026-12-27 12:10）</small></h1>
+<h1>服の色変えスタジオ <small style="font-size:11px;font-weight:normal;color:#9aa0ab">v7（2026-12-27 12:16）</small></h1>
 <main>
 <section class="stage">
   <div class="wrap"><canvas id="view" width="640" height="360"></canvas><div id="dot"></div><div id="points"></div><div id="badge" hidden></div></div>
@@ -74,6 +76,7 @@ input[type=range]{height:28px;touch-action:pan-y}
     <button role="tab" data-tab="target" aria-selected="false">対象</button>
     <button role="tab" data-tab="detect" aria-selected="false">検出</button>
     <button role="tab" data-tab="save" aria-selected="false">保存</button>
+    <button role="tab" data-tab="log" aria-selected="false">ログ</button>
   </div>
   <label>動画ファイル<br><input type="file" id="file" accept="video/*"></label>
   <fieldset class="tab on" data-tab="color"><legend>色の調整</legend>
@@ -99,7 +102,7 @@ input[type=range]{height:28px;touch-action:pan-y}
       <label>解析の細かさ <select id="fps"><option value="10">速い (10コマ/秒)</option><option value="15" selected>標準 (15コマ/秒)</option><option value="30">細かい (30コマ/秒)</option></select></label>
       <div class="row"><button id="trackAll" disabled>動画全体を解析</button><button id="trackFwd" disabled>ここから先だけ</button></div>
       <div class="row"><button id="clearPts">選び直す</button><button id="cancel" disabled>中止</button></div>
-      <div id="diag"></div>
+      <div id="diag"></div><div id="gpuDiag" style="font-size:11px;color:#9aa0ab;word-break:break-all"></div>
     </div>
     <div id="autoBox">
     <label><input type="checkbox" id="pickOn"> タップした色の服だけ変える</label>
@@ -114,6 +117,11 @@ input[type=range]{height:28px;touch-action:pan-y}
     <label><input type="checkbox" id="showMask"> 検出範囲を表示</label>
     <label><input type="checkbox" id="before"> 元の映像と比較（左半分が元）</label>
   </fieldset>
+  <fieldset class="tab" data-tab="log"><legend>不具合調査ログ</legend>
+    <div class="row"><button id="copyLog">コピー</button><button id="clearLog">消去</button><span id="copied" style="font-size:12px"></span></div>
+    <p style="font-size:12px;color:#9aa0ab">端末・ブラウザの情報と処理の記録です。映像とファイル名は含みません。自動では送信されません。</p>
+    <textarea id="logText" readonly></textarea>
+  </fieldset>
   <fieldset class="tab" data-tab="save"><legend>書き出し</legend>
     <button id="export" disabled>最初から録画して保存</button>
   </fieldset>
@@ -122,6 +130,26 @@ input[type=range]{height:28px;touch-action:pan-y}
 <video id="video" playsinline preload="auto" style="display:none"></video>
 <script type="module">
 const $ = id => document.getElementById(id);
+const VERSION='v7';
+const logs=[];
+function log(msg){
+  logs.push(`${new Date().toTimeString().slice(0,8)} ${String(msg).slice(0,300)}`);
+  if(logs.length>200) logs.splice(5,1);   // 先頭の端末情報は残す
+  const t=$('logText'); if(t){ t.value=logs.join('\n'); t.scrollTop=t.scrollHeight; }
+}
+for(const level of ['error','warn']){ const orig=console[level].bind(console); console[level]=(...a)=>{ log(level+': '+a.map(x=>x?.message||x).join(' ')); orig(...a); }; }
+addEventListener('error',e=>log('例外: '+e.message+' 行'+e.lineno));
+addEventListener('unhandledrejection',e=>log('例外(async): '+(e.reason?.message||e.reason)));
+log(`アプリ ${VERSION} / ${navigator.userAgent}`);
+log(`画面 ${innerWidth}x${innerHeight} / JSPI ${'Suspending' in WebAssembly} / WebGPU ${!!navigator.gpu} / CPUコア ${navigator.hardwareConcurrency}`);
+navigator.gpu?.requestAdapter().then(a=>log(a?`GPU ${a.info?.vendor||''} ${a.info?.architecture||''} / shader-f16 ${a.features.has('shader-f16')}`:'GPUアダプタなし')).catch(e=>log('GPU情報の取得失敗: '+e.message));
+$('copyLog').onclick=async()=>{
+  const t=$('logText');
+  try{ await navigator.clipboard.writeText(t.value); }
+  catch{ t.focus(); t.select(); document.execCommand('copy'); }
+  $('copied').textContent='コピーしました'; setTimeout(()=>$('copied').textContent='',2000);
+};
+$('clearLog').onclick=()=>{ logs.splice(2); log('消去'); };
 const video = $('video'), canvas = $('view'), statusEl = $('status');
 const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite';
@@ -320,7 +348,28 @@ function setButtons(){
 }
 function resetTracking(){ $('diag').textContent=''; badge(''); points=[]; preview=null; frames=new Map(); renderPoints(); setButtons(); say('映像を止めて、服をタップしてください'); }
 
+// --- SafariのWebGPU対策と調査 ---
+// ループの continuing 直前にある余分な「;」をSafariが拒否する不具合を避ける (google-ai-edge/ml-drift#26)
+const gpuLog={shaders:0,fixed:0,errors:[]};
+const fixWGSL = code => code.replace(/([;{}])(?:\s*;)+(\s*continuing\b)/g,'$1$2');
+const noteError = m => { if(gpuLog.errors.length<3) gpuLog.errors.push(String(m).replace(/\s+/g,' ').slice(0,160)); };
+if(window.GPUDevice){
+  const original=GPUDevice.prototype.createShaderModule;
+  GPUDevice.prototype.createShaderModule=function(desc){
+    const code=fixWGSL(desc.code); gpuLog.shaders++; if(code!==desc.code) gpuLog.fixed++;
+    const mod=original.call(this,{...desc,code});
+    mod.getCompilationInfo?.().then(i=>i.messages.filter(m=>m.type==='error').forEach(m=>noteError('shader: '+m.message)));
+    if(!this.__watched){ this.__watched=true; this.addEventListener('uncapturederror',e=>noteError(e.error.message)); }
+    return mod;
+  };
+}
+let gpuReport='';
+function reportGPU(){
+  gpuReport=`GPU調査: ${navigator.gpu?'WebGPUあり':'WebGPUなし'} / shader ${gpuLog.shaders}個 / 修正${gpuLog.fixed}個 / エラー ${gpuLog.errors.join(' | ')||'なし'}`;
+  $('gpuDiag').textContent=gpuReport; log(gpuReport);
+}
 async function loadTracker(delegate){
+  log('追跡モデルを読み込み: '+delegate);
   if(!('Suspending' in WebAssembly)) throw new Error('この端末のブラウザは追跡機能に未対応です（iOS 27以降、または新しいChromeが必要）');
   say('追跡用AIを読み込み中…（初回は約37MB）');
   lib = lib || await import(CDN+'/vision_bundle.mjs');
@@ -328,8 +377,9 @@ async function loadTracker(delegate){
   tracker?.close(); tracker=null;
   const make=d=>lib.MaskTracker.createFromOptions(fileset,{baseOptions:{modelAssetPath:TRACK_MODEL,delegate:d},maskType:'OBJECT_MASKS'});
   try{ tracker=await make(delegate); tracker.delegateName=delegate; }
-  catch(err){ if(delegate==='CPU') throw err; tracker=await make('CPU'); tracker.delegateName='CPU'; }
+  catch(err){ if(delegate==='CPU') throw err; noteError('作成: '+(err?.message||err)); reportGPU(); tracker=await make('CPU'); tracker.delegateName='CPU'; }
 }
+let tracked=0, busyAnalyzing=false;
 function startObject(){
   tracker.reset();
   const xy=p=>({x:p.x,y:p.y});
@@ -342,13 +392,17 @@ async function trackFrame(){
   const z=Math.min(1,1024/Math.max(video.videoWidth,video.videoHeight));
   snap.width=Math.round(video.videoWidth*z); snap.height=Math.round(video.videoHeight*z);
   snapCtx.drawImage(video,0,0,snap.width,snap.height);
+  const began=performance.now();
   const r=await tracker.trackForVideo(snap, stamp+=33);
+  const ms=Math.round(performance.now()-began);
   const o=r.objects[0];
   // 診断表示: 処理方式・入力の明るさ・AIの確信度・マスクの画素数
   const px=snapCtx.getImageData(0,0,snap.width,snap.height).data; let lum=0,n=0;
   for(let i=0;i<px.length;i+=4*97){ lum+=px[i]+px[i+1]+px[i+2]; n++; }
   let area=0; if(o?.mask) for(let i=0;i<o.mask.data.length;i+=4) if(o.mask.data[i]>127) area++;
   $('diag').textContent=`診断: ${tracker.delegateName} / 明るさ${Math.round(lum/n/3)} / score ${o?o.score.toFixed(2):'なし'} / iou ${o?o.iouPrediction?.toFixed(2):'-'} / mask ${o?.mask?o.mask.width+'x'+o.mask.height:'なし'} 画素${area}`;
+  // 解析中は最初の3回と30コマごとに記録
+  if(++tracked<=3 || tracked%30===0 || !busyAnalyzing) log($('diag').textContent+` / ${ms}ms / 入力${snap.width}x${snap.height}`);
   if(!o || o.score<0 || !o.mask) return emptyMask;
   const src=o.mask, k=Math.min(1,384/Math.max(src.width,src.height));
   const w=Math.round(src.width*k), h=Math.round(src.height*k), data=new Uint8Array(w*h);
@@ -360,9 +414,9 @@ async function trackFrame(){
 async function withTracker(job){
   if(!tracker) await loadTracker('GPU');
   try{ return await job(); }
-  catch(err){ if(tracker.delegateName==='CPU') throw err; console.error(err); await loadTracker('CPU'); return await job(); }
+  catch(err){ if(tracker.delegateName==='CPU') throw err; console.error(err); noteError('実行: '+(err?.message||err)); reportGPU(); await loadTracker('CPU'); return await job(); }
 }
-function fail(err){ console.error(err); say('追跡できませんでした: '+(err?.message||err)); }
+function fail(err){ console.error(err); log('追跡失敗: '+(err?.stack||err)); say('追跡できませんでした: '+(err?.message||err)); }
 
 async function addPoint(x,y){
   if(busy) return;
@@ -372,10 +426,12 @@ async function addPoint(x,y){
   if(neg && !points.some(p=>!p.neg)){ say('先に「追加」で服をタップしてください'); return; }
   if(points.length>=8){ say('指定は8か所までです。「選び直す」を押してください'); return; }
   points.push({x,y,neg}); keyTime=video.currentTime; renderPoints();
+  log(`タップ ${neg?'除外':'追加'} (${x.toFixed(2)}, ${y.toFixed(2)}) ${keyTime.toFixed(2)}秒`);
   busy=true; setButtons();
   try{
     preview=await withTracker(async()=>{
       say('服の形を判定中…'); startObject(); let m=await trackFrame();
+      await new Promise(r=>setTimeout(r,200)); reportGPU();
       if(m.lost && tracker.delegateName==='GPU'){
         say('GPUで認識できないため、CPUで試しています…（時間がかかります）');
         await loadTracker('CPU'); startObject(); m=await trackFrame();
@@ -396,6 +452,7 @@ function seekTo(t){
 async function analyze(both){
   if(busy) return;
   video.pause(); busy=true; cancelled=false; setButtons();
+  busyAnalyzing=true; tracked=0; const analyzeBegan=performance.now(); log('解析開始');
   const fps=+$('fps').value;
   if(fps!==trackFps){ frames=new Map(); trackFps=fps; }
   const last=Math.max(0,Math.floor((video.duration-.001)*fps)), k=Math.min(last,Math.round(keyTime*fps));
@@ -423,6 +480,7 @@ async function analyze(both){
     const lostCount=[...frames.values()].filter(f=>f.lost).length;
     say(cancelled?'中止しました。解析済みの部分は使えます':(lostCount?`${lostCount}コマで対象を見失っています。`:'')+'解析できました。再生して確認してください。ずれた所で止めてタップし直し、「ここから先だけ」で修正できます');
   }catch(err){ fail(err); }
+  busyAnalyzing=false; log(`解析終了 ${frames.size}コマ / 見失い${[...frames.values()].filter(f=>f.lost).length} / ${Math.round((performance.now()-analyzeBegan)/1000)}秒`);
   busy=false; setButtons(); process(false);
 }
 $('trackAll').onclick=()=>analyze(true);
@@ -454,7 +512,7 @@ video.addEventListener('loadedmetadata',async()=>{
 video.addEventListener('loadeddata',()=>{
   const s=Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));
   canvas.width=Math.round(video.videoWidth*s); canvas.height=Math.round(video.videoHeight*s);
-  hasVideo=true; maskData=null; resetTracking(); if(segmenter) statusEl.textContent='';
+  hasVideo=true; maskData=null; resetTracking(); log(`動画 ${video.videoWidth}x${video.videoHeight} ${video.duration.toFixed(1)}秒`); if(segmenter) statusEl.textContent='';
   $('play').disabled=$('export').disabled=false;
   process(false);
 });
@@ -538,7 +596,7 @@ try{
     baseOptions:{modelAssetPath:MODEL, delegate}, runningMode:'VIDEO',
     outputConfidenceMasks:true, outputCategoryMask:false });
   try { segmenter = await make(ios?'CPU':'GPU'); } catch { segmenter = await make('CPU'); }
-  statusEl.textContent='準備完了。動画ファイルを選んでください';
+  statusEl.textContent='準備完了。動画ファイルを選んでください'; log('自動判定モデル 準備完了');
   if(video.paused) process(false);
 }catch(err){
   console.error(err);
