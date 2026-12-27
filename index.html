@@ -136,6 +136,7 @@ label.off{opacity:.4}
   </fieldset>
   <fieldset class="tab" data-tab="detect"><legend>検出の調整</legend>
     <label>判定のしきい値 <span></span><input type="range" id="th" min="10" max="90" value="50"></label>
+    <label>範囲を広げる <span></span><input type="range" id="grow" min="0" max="30" value="0"></label>
     <label>境界のぼかし <span></span><input type="range" id="soft" min="1" max="40" value="15"></label>
     <label>ちらつき抑制 <span></span><input type="range" id="smooth" min="0" max="80" value="30"></label>
     <label><input type="checkbox" id="showMask"> 検出範囲を表示</label>
@@ -149,7 +150,7 @@ label.off{opacity:.4}
 <video id="video" playsinline preload="auto" style="display:none"></video>
 <script type="module">
 const $ = id => document.getElementById(id);
-const VERSION='v11';
+const VERSION='v12';
 const logs=[];
 function log(msg){
   logs.push(`${new Date().toTimeString().slice(0,8)} ${String(msg).slice(0,300)}`);
@@ -170,7 +171,7 @@ $('copyLog').onclick=async()=>{
   catch{ t.focus(); t.select(); document.execCommand('copy'); }
   $('copied').textContent='コピーしました'; setTimeout(()=>$('copied').textContent='',2000);
 };
-$('version').textContent=`${VERSION}（2026-12-27 12:53）`;
+$('version').textContent=`${VERSION}（2026-12-27 16:58）`;
 function openMenu(open){ $('menu').hidden=!open; $('menuBtn').setAttribute('aria-expanded',open); if(open){ const t=$('logText'); t.scrollTop=t.scrollHeight; } }
 $('menuBtn').onclick=()=>openMenu(true);
 $('menuClose').onclick=()=>openMenu(false);
@@ -280,7 +281,26 @@ function uploadFrame(){
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,frameTex);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
 }
+// マスクを外側へ広げる。半径は映像の長辺に対する割合(最大3%)で、縦横の見た目の幅をそろえる
+function grown(bytes,w,h){
+  const amount=+$('grow').value/1000;
+  if(!amount || w<2) return bytes;
+  const long=Math.max(video.videoWidth,video.videoHeight);
+  const rx=Math.round(amount*long/video.videoWidth*w), ry=Math.round(amount*long/video.videoHeight*h);
+  const tmp=new Uint8Array(w*h), out=new Uint8Array(w*h);
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+    let m=0; for(let i=Math.max(0,x-rx), end=Math.min(w-1,x+rx); i<=end; i++) if(bytes[y*w+i]>m) m=bytes[y*w+i];
+    tmp[y*w+x]=m;
+  }
+  // 横と縦に分けて最大値を取る(再生中でも軽い)。角は境界のぼかしでなじむ
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+    let m=0; for(let j=Math.max(0,y-ry), end=Math.min(h-1,y+ry); j<=end; j++) if(tmp[j*w+x]>m) m=tmp[j*w+x];
+    out[y*w+x]=m;
+  }
+  return out;
+}
 function uploadBytes(bytes,w,h){
+  bytes=grown(bytes,w,h);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,maskTex);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,w,h,0,gl.RED,gl.UNSIGNED_BYTE,bytes);
@@ -576,7 +596,7 @@ $('file').onchange=e=>{ const f=e.target.files[0]; if(!f) return; if(video.src) 
 $('play').onclick=()=>video.paused ? video.play() : video.pause();
 $('seek').oninput=e=>{ video.currentTime=e.target.value*video.duration; };
 document.querySelector('.panel').addEventListener('input',e=>{
-  labels(); if(video.paused){ if(e.target.id==='smooth') process(false); else draw(); }
+  labels(); if(video.paused){ if(e.target.id==='smooth' || e.target.id==='grow') process(false); else draw(); }
 });
 function labels(){ document.querySelectorAll('input[type=range]').forEach(r=>{ const s=r.id!=='adj' && r.parentElement.querySelector('span'); if(s) s.textContent=r.value; }); }
 labels();
