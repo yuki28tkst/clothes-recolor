@@ -12,7 +12,7 @@ main{display:flex;flex-wrap:wrap;gap:16px;padding:16px;align-items:flex-start}
 .panel{flex:1 0 280px;max-width:360px;background:#202329;border-radius:10px;padding:14px}
 canvas{display:block;max-width:100%;max-height:72vh;margin:auto;background:#000;border-radius:8px;cursor:crosshair}
 h1{font-size:18px;margin:0;padding:14px 16px 0}
-fieldset{border:0;border-top:1px solid #363a43;margin:12px 0 0;padding:10px 0 0}
+fieldset{min-width:0;border:0;border-top:1px solid #363a43;margin:12px 0 0;padding:10px 0 0}
 legend{font-size:13px;color:#9aa0ab;padding-right:6px}
 label{display:block;font-size:13px;margin:8px 0}
 input[type=range]{width:100%}
@@ -40,13 +40,23 @@ input[type=range]{height:28px;touch-action:pan-y}
   .panel{flex:1;min-height:0;max-width:none;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 12px 12px}
   .tabs{position:sticky;top:0;background:#202329;padding:8px 0;margin:0;z-index:1}
 }
+.chips{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px}
+.chips button{-webkit-tap-highlight-color:transparent;flex:none;background:#2d313a;border-radius:18px;font-size:13px;border:2px solid transparent}
+.chips button.changed{color:#ffcf66}
+.chips button[aria-pressed=true]{border-color:#ffcf66}
+#adjHead{display:flex;justify-content:space-between;font-size:14px;margin-top:4px}
+.pt{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border:2px solid #fff;border-radius:50%;background:#1ec76a;box-shadow:0 0 0 1px #000;pointer-events:none}
+.pt.neg{background:#e5484d}
+#tapBox{display:none}
+#tapBox button{font-size:13px;padding:8px 10px}
+#tapMsg{font-size:13px;color:#ffcf66;margin:8px 0;line-height:1.5}
 </style>
 </head>
 <body>
 <h1>服の色変えスタジオ</h1>
 <main>
 <section class="stage">
-  <div class="wrap"><canvas id="view" width="640" height="360"></canvas><div id="dot"></div></div>
+  <div class="wrap"><canvas id="view" width="640" height="360"></canvas><div id="dot"></div><div id="points"></div></div>
   <div class="row">
     <button id="play" disabled>再生</button>
     <input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="再生位置">
@@ -56,23 +66,40 @@ input[type=range]{height:28px;touch-action:pan-y}
 <aside class="panel">
   <div class="tabs" role="tablist">
     <button role="tab" data-tab="color" aria-selected="true">色</button>
+    <button role="tab" data-tab="adjust" aria-selected="false">補正</button>
     <button role="tab" data-tab="target" aria-selected="false">対象</button>
     <button role="tab" data-tab="detect" aria-selected="false">検出</button>
     <button role="tab" data-tab="save" aria-selected="false">保存</button>
   </div>
   <label>動画ファイル<br><input type="file" id="file" accept="video/*"></label>
   <fieldset class="tab on" data-tab="color"><legend>色の調整</legend>
-    <label><input type="radio" name="mode" value="0" checked> 色相をずらす</label>
+    <label><input type="radio" name="mode" value="2" checked> 色は変えない</label>
+    <label><input type="radio" name="mode" value="0"> 色相をずらす</label>
     <label><input type="radio" name="mode" value="1"> 指定した色に染める</label>
     <label>色相シフト <span></span><input type="range" id="hue" min="-180" max="180" value="90"></label>
     <label>染める色 <input type="color" id="tint" value="#d0324a"></label>
-    <label>彩度 <span></span><input type="range" id="sat" min="0" max="200" value="100"></label>
-    <label>明るさ <span></span><input type="range" id="bri" min="30" max="200" value="100"></label>
   </fieldset>
-  <fieldset class="tab" data-tab="target"><legend>対象の絞り込み</legend>
+  <fieldset class="tab" data-tab="adjust"><legend>服の補正</legend>
+    <div class="chips" id="chips"></div>
+    <div id="adjHead"><span id="adjName"></span><span id="adjVal"></span></div>
+    <input type="range" id="adj" min="-100" max="100" value="0" aria-label="補正の量">
+    <div class="row"><button id="resetOne">この項目を戻す</button><button id="resetAll">すべて戻す</button></div>
+  </fieldset>
+  <fieldset class="tab" data-tab="target"><legend>対象の選び方</legend>
+    <label><input type="radio" name="target" value="auto" checked> 自動（AIが服と判定した所すべて）</label>
+    <label><input type="radio" name="target" value="tap"> タップした服だけを追跡</label>
+    <div id="tapBox">
+      <div id="tapMsg">映像を止めて、服をタップしてください</div>
+      <label><input type="radio" name="pt" value="pos" checked> 追加（ここも服）　<input type="radio" name="pt" value="neg"> 除外（ここは違う）</label>
+      <label>解析の細かさ <select id="fps"><option value="10">速い (10コマ/秒)</option><option value="15" selected>標準 (15コマ/秒)</option><option value="30">細かい (30コマ/秒)</option></select></label>
+      <div class="row"><button id="trackAll" disabled>動画全体を解析</button><button id="trackFwd" disabled>ここから先だけ</button></div>
+      <div class="row"><button id="clearPts">選び直す</button><button id="cancel" disabled>中止</button></div>
+    </div>
+    <div id="autoBox">
     <label><input type="checkbox" id="pickOn"> タップした色の服だけ変える</label>
     <div class="row"><div id="swatch"></div><span style="font-size:12px">上の映像の服をタップして色を選択</span></div>
     <label>色の許容範囲 <span></span><input type="range" id="tol" min="2" max="60" value="18"></label>
+    </div>
   </fieldset>
   <fieldset class="tab" data-tab="detect"><legend>検出の調整</legend>
     <label>判定のしきい値 <span></span><input type="range" id="th" min="10" max="90" value="50"></label>
@@ -104,7 +131,8 @@ precision highp float;
 in vec2 uv; out vec4 o;
 uniform sampler2D frame, mask;
 uniform int mode, pickOn, showMask, before;
-uniform float hue, sat, bri, tol, th, soft;
+uniform float hue, tol, th, soft;
+uniform float adj[9]; // 露出,ブリリアンス,ハイライト,シャドウ,コントラスト,明るさ,ブラックポイント,彩度,色合い (-1〜1)
 uniform vec3 tint, pick;
 vec3 rgb2hsv(vec3 c){
   vec4 K=vec4(0.,-1./3.,2./3.,-1.);
@@ -119,6 +147,21 @@ vec3 hsv2rgb(vec3 c){
 }
 float luma(vec3 c){ return dot(c,vec3(.299,.587,.114)); }
 vec2 chroma(vec3 c){ float y=luma(c); return vec2(c.b-y, c.r-y); }
+vec3 adjust(vec3 c){
+  c = pow(clamp(pow(c,vec3(2.2))*exp2(adj[0]*1.5),0.,1.), vec3(1./2.2));
+  float y=luma(c), dark=1.-smoothstep(0.,.65,y), light=smoothstep(.35,1.,y);
+  float d = adj[1]*(.18*dark - .08*light + .25*(y-.5)*(1.-abs(2.*y-1.)))
+          + adj[2]*.25*light
+          + adj[3]*.25*dark*smoothstep(0.,.12,y);
+  c = clamp(c+d,0.,1.);
+  c = clamp((c-.5)*(1.+adj[4]*.6)+.5,0.,1.);
+  c = pow(c, vec3(exp2(-adj[5]*.8)));
+  float bp=adj[6]*.2;
+  c = clamp((c-bp)/(1.-bp),0.,1.);
+  c = clamp(mix(vec3(luma(c)), c, 1.+adj[7]),0.,1.);
+  c += adj[8]*vec3(.05,-.09,.05)*smoothstep(0.,.2,luma(c));
+  return clamp(c,0.,1.);
+}
 void main(){
   vec3 src=texture(frame,uv).rgb;
   float m=smoothstep(th-soft, th+soft, texture(mask,uv).r);
@@ -128,14 +171,16 @@ void main(){
   }
   vec3 c;
   if(mode==0){
-    vec3 h=rgb2hsv(src); h.x=fract(h.x+hue); h.y=clamp(h.y*sat,0.,1.); h.z=clamp(h.z*bri,0.,1.);
+    vec3 h=rgb2hsv(src); h.x=fract(h.x+hue);
     c=hsv2rgb(h);
-  } else {
+  } else if(mode==1){
     // 元の輝度(しわ・陰影)を保ったまま色だけ置き換える
     float y=luma(src), ty=luma(tint);
     c = y<ty ? tint*(y/max(ty,1e-3)) : mix(tint, vec3(1.), (y-ty)/max(1.-ty,1e-3));
-    c = clamp(mix(vec3(luma(c)), c, sat)*bri, 0., 1.);
+  } else {
+    c=src;
   }
+  c=adjust(c);
   vec3 outc=mix(src,c,m);
   if(showMask==1) outc=mix(src, vec3(0.,1.,.4), m*.65);
   if(before==1 && uv.x<.5) outc=src;
@@ -162,16 +207,31 @@ const frameTex=texture(0), maskTex=texture(1);
 
 let segmenter=null, maskData=null, maskW=1, maskH=1, pickColor=[1,1,1], hasVideo=false, recorder=null;
 
+const adjNames=['露出','ブリリアンス','ハイライト','シャドウ','コントラスト','明るさ','ブラックポイント','彩度','色合い'];
+const adjValues=adjNames.map(()=>0); let adjIndex=0;
+function showAdj(){
+  [...$('chips').children].forEach((c,i)=>{ c.setAttribute('aria-pressed',i===adjIndex); c.classList.toggle('changed',adjValues[i]!==0); });
+  $('adjName').textContent=adjNames[adjIndex]; $('adjVal').textContent=adjValues[adjIndex]; $('adj').value=adjValues[adjIndex];
+}
+adjNames.forEach((n,i)=>{ const b=document.createElement('button'); b.textContent=n; b.onclick=()=>{ adjIndex=i; showAdj(); }; $('chips').appendChild(b); });
+$('adj').addEventListener('input',()=>{ adjValues[adjIndex]=+$('adj').value; showAdj(); });
+$('resetOne').onclick=()=>{ adjValues[adjIndex]=0; showAdj(); if(video.paused) draw(); };
+$('resetAll').onclick=()=>{ adjValues.fill(0); showAdj(); if(video.paused) draw(); };
+showAdj();
+
 function uploadFrame(){
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,frameTex);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
 }
+function uploadBytes(bytes,w,h){
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,maskTex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,w,h,0,gl.RED,gl.UNSIGNED_BYTE,bytes);
+}
 function uploadMask(){
   const bytes=new Uint8Array(maskData.length);
   for(let i=0;i<bytes.length;i++) bytes[i]=maskData[i]*255;
-  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,maskTex);
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
-  gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,maskW,maskH,0,gl.RED,gl.UNSIGNED_BYTE,bytes);
+  uploadBytes(bytes,maskW,maskH);
 }
 const hex = h => [1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
 function draw(){
@@ -181,16 +241,17 @@ function draw(){
   gl.uniform1i(U('mode'),+document.querySelector('[name=mode]:checked').value);
   gl.uniform1i(U('pickOn'),$('pickOn').checked); gl.uniform1i(U('showMask'),$('showMask').checked);
   gl.uniform1i(U('before'),$('before').checked && !recorder);
-  gl.uniform1f(U('hue'),$('hue').value/360); gl.uniform1f(U('sat'),$('sat').value/100);
-  gl.uniform1f(U('bri'),$('bri').value/100); gl.uniform1f(U('tol'),$('tol').value/100);
+  gl.uniform1f(U('hue'),$('hue').value/360); gl.uniform1f(U('tol'),$('tol').value/100);
+  gl.uniform1fv(U('adj'),adjValues.map(v=>v/100));
   gl.uniform1f(U('th'),$('th').value/100); gl.uniform1f(U('soft'),$('soft').value/100);
   gl.uniform3fv(U('tint'),hex($('tint').value)); gl.uniform3fv(U('pick'),pickColor);
   gl.drawArrays(gl.TRIANGLES,0,3);
 }
 // 同じフレームに対して「検出」と「描画」を行うので、色の範囲がずれない
-function process(blend){
-  if(!hasVideo || video.readyState<2) return;
+function process(blend,time){
+  if(!hasVideo || video.readyState<2 || busy) return;
   uploadFrame();
+  if(tapMode()){ showTracked(time ?? video.currentTime); draw(); return; }
   if(segmenter){
     segmenter.segmentForVideo(video, performance.now(), result=>{
       const m=result.confidenceMasks[CLOTHES], data=m.getAsFloat32Array();
@@ -203,10 +264,138 @@ function process(blend){
   draw();
 }
 
+// ---- タップした服の追跡 (MediaPipe MaskTracker) ----
+const TRACK_MODEL='https://huggingface.co/litert-community/MediaPipe-MaskTracker-EdgeTAM/resolve/main/edgetam_S512_m2_fp16.task';
+let lib=null, tracker=null, busy=false, cancelled=false, stamp=0;
+let points=[], keyTime=0, preview=null, frames=new Map(), trackFps=15;
+const tapMode = () => document.querySelector('[name=target]:checked').value==='tap';
+const say = t => $('tapMsg').textContent=t;
+const emptyMask={w:1,h:1,data:new Uint8Array(1)};
+
+function showTracked(t){
+  let m=null;
+  if(preview && Math.abs(t-keyTime)<.02) m=preview;
+  else for(const d of [0,-1,1,-2,2]){ m=frames.get(Math.round(t*trackFps)+d); if(m) break; }
+  m=m||emptyMask; uploadBytes(m.data,m.w,m.h);
+}
+function renderPoints(){
+  $('points').replaceChildren(...points.map(p=>{
+    const d=document.createElement('div'); d.className='pt'+(p.neg?' neg':'');
+    d.style.left=(canvas.offsetLeft+p.x*canvas.clientWidth)+'px'; d.style.top=(canvas.offsetTop+p.y*canvas.clientHeight)+'px';
+    return d;
+  }));
+  $('points').hidden=false;
+}
+function setButtons(){
+  const ok=points.some(p=>!p.neg);
+  $('trackAll').disabled=$('trackFwd').disabled=busy||!ok;
+  $('cancel').disabled=!busy; $('clearPts').disabled=busy;
+  $('play').disabled=$('export').disabled=busy||!hasVideo;
+  $('seek').disabled=$('file').disabled=$('fps').disabled=busy;
+  document.querySelectorAll('[name=target]').forEach(x=>x.disabled=busy);
+}
+function resetTracking(){ points=[]; preview=null; frames=new Map(); renderPoints(); setButtons(); say('映像を止めて、服をタップしてください'); }
+
+async function loadTracker(delegate){
+  if(!('Suspending' in WebAssembly)) throw new Error('この端末のブラウザは追跡機能に未対応です（iOS 27以降、または新しいChromeが必要）');
+  say('追跡用AIを読み込み中…（初回は約37MB）');
+  lib = lib || await import(CDN+'/vision_bundle.mjs');
+  const fileset=await lib.FilesetResolver.forMaskTracker(CDN+'/wasm');
+  tracker?.close(); tracker=null;
+  const make=d=>lib.MaskTracker.createFromOptions(fileset,{baseOptions:{modelAssetPath:TRACK_MODEL,delegate:d},maskType:'OBJECT_MASKS'});
+  try{ tracker=await make(delegate); tracker.delegateName=delegate; }
+  catch(err){ if(delegate==='CPU') throw err; tracker=await make('CPU'); tracker.delegateName='CPU'; }
+}
+function startObject(){
+  tracker.reset();
+  const xy=p=>({x:p.x,y:p.y});
+  tracker.addObject(1,{positivePoints:points.filter(p=>!p.neg).map(xy), negativePoints:points.filter(p=>p.neg).map(xy)});
+}
+// 現在の映像を追跡し、小さなマスクにして返す
+async function trackFrame(){
+  const r=await tracker.trackForVideo(video, stamp+=33);
+  const o=r.objects[0];
+  if(!o || o.score<0 || !o.mask) return emptyMask;
+  const src=o.mask, k=Math.min(1,384/Math.max(src.width,src.height));
+  const w=Math.round(src.width*k), h=Math.round(src.height*k), data=new Uint8Array(w*h);
+  for(let y=0;y<h;y++){ const row=Math.floor(y/k)*src.width; for(let x=0;x<w;x++) data[y*w+x]=src.data[(row+Math.floor(x/k))*4]; }
+  return {w,h,data};
+}
+// GPUで失敗した端末はCPUに切り替えて1回だけやり直す
+async function withTracker(job){
+  if(!tracker) await loadTracker('GPU');
+  try{ return await job(); }
+  catch(err){ if(tracker.delegateName==='CPU') throw err; console.error(err); await loadTracker('CPU'); return await job(); }
+}
+function fail(err){ console.error(err); say('追跡できませんでした: '+(err?.message||err)); }
+
+async function addPoint(x,y){
+  if(busy) return;
+  video.pause();
+  const neg=document.querySelector('[name=pt]:checked').value==='neg';
+  if(Math.abs(video.currentTime-keyTime)>.02) points=[];
+  if(neg && !points.some(p=>!p.neg)){ say('先に「追加」で服をタップしてください'); return; }
+  if(points.length>=8){ say('指定は8か所までです。「選び直す」を押してください'); return; }
+  points.push({x,y,neg}); keyTime=video.currentTime; renderPoints();
+  busy=true; setButtons();
+  try{
+    preview=await withTracker(async()=>{ say('服の形を判定中…'); startObject(); return trackFrame(); });
+    uploadFrame(); showTracked(keyTime); draw();
+    say($('showMask').checked?'緑の範囲がよければ解析してください':'色の付いた範囲がよければ解析してください。足りない所は「追加」、はみ出しは「除外」');
+  }catch(err){ points.pop(); renderPoints(); fail(err); }
+  busy=false; setButtons();
+}
+function seekTo(t){
+  return new Promise(res=>{
+    if(Math.abs(video.currentTime-t)<.001 && !video.seeking) return res();
+    video.addEventListener('seeked',()=>res(),{once:true}); video.currentTime=t;
+  });
+}
+async function analyze(both){
+  if(busy) return;
+  video.pause(); busy=true; cancelled=false; setButtons();
+  const fps=+$('fps').value;
+  if(fps!==trackFps){ frames=new Map(); trackFps=fps; }
+  const last=Math.max(0,Math.floor((video.duration-.001)*fps)), k=Math.min(last,Math.round(keyTime*fps));
+  const passes=[[k,last,1]]; if(both && k>0) passes.push([k,0,-1]);
+  const total=passes.reduce((n,[a,b])=>n+Math.abs(b-a)+1,0);
+  try{
+    await withTracker(async()=>{
+      let done=0; const began=performance.now();
+      for(const [from,to,step] of passes){
+        await seekTo(keyTime); startObject(); await trackFrame();   // 選んだコマを起点にする
+        for(let i=from; step>0?i<=to:i>=to; i+=step){
+          if(cancelled) return;
+          await seekTo(i/fps);
+          const m=await trackFrame(); frames.set(i,m);
+          uploadFrame(); uploadBytes(m.data,m.w,m.h); draw(); $('points').hidden=true;
+          $('seek').value=video.currentTime/video.duration;
+          const left=Math.ceil((performance.now()-began)/++done*(total-done)/1000);
+          say(`解析中 ${done}/${total}コマ（残り約${left}秒）`);
+        }
+      }
+    });
+    preview=null;
+    await seekTo(keyTime);
+    say(cancelled?'中止しました。解析済みの部分は使えます':'解析できました。再生して確認してください。ずれた所で止めてタップし直し、「ここから先だけ」で修正できます');
+  }catch(err){ fail(err); }
+  busy=false; setButtons(); process(false);
+}
+$('trackAll').onclick=()=>analyze(true);
+$('trackFwd').onclick=()=>analyze(false);
+$('cancel').onclick=()=>{ cancelled=true; };
+$('clearPts').onclick=()=>{ resetTracking(); process(false); };
+document.querySelectorAll('[name=target]').forEach(x=>x.onchange=()=>{
+  const tap=tapMode();
+  $('tapBox').style.display=tap?'block':'none'; $('autoBox').hidden=tap;
+  if(tap){ $('pickOn').checked=false; video.pause(); renderPoints(); } else { $('points').hidden=true; maskData=null; }
+  process(false);
+});
+
 const useRVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
-function loop(){
+function loop(now,meta){
   if(video.paused || video.ended) return;
-  process(true); $('seek').value=video.currentTime/video.duration;
+  $('points').hidden=true; process(true,meta?.mediaTime); $('seek').value=video.currentTime/video.duration;
   useRVFC ? video.requestVideoFrameCallback(loop) : requestAnimationFrame(loop);
 }
 video.addEventListener('playing',()=>{ $('play').textContent='一時停止'; useRVFC ? video.requestVideoFrameCallback(loop) : loop(); });
@@ -221,7 +410,7 @@ video.addEventListener('loadedmetadata',async()=>{
 video.addEventListener('loadeddata',()=>{
   const s=Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));
   canvas.width=Math.round(video.videoWidth*s); canvas.height=Math.round(video.videoHeight*s);
-  hasVideo=true; maskData=null; if(segmenter) statusEl.textContent='';
+  hasVideo=true; maskData=null; resetTracking(); if(segmenter) statusEl.textContent='';
   $('play').disabled=$('export').disabled=false;
   process(false);
 });
@@ -235,7 +424,7 @@ document.querySelector('.panel').addEventListener('input',e=>{
   if(e.target.id==='tint') document.querySelector('[name=mode][value="1"]').checked=true;
   labels(); if(video.paused) draw();
 });
-function labels(){ document.querySelectorAll('input[type=range]').forEach(r=>{ const s=r.parentElement.querySelector('span'); if(s) s.textContent=r.value; }); }
+function labels(){ document.querySelectorAll('input[type=range]').forEach(r=>{ const s=r.id!=='adj' && r.parentElement.querySelector('span'); if(s) s.textContent=r.value; }); }
 labels();
 // タップ位置の色は、描画に使っている映像テクスチャから直接読む(iOSでも同じ色が取れる)
 const fbo=gl.createFramebuffer();
@@ -243,6 +432,7 @@ canvas.addEventListener('click',e=>{
   if(!hasVideo || video.readyState<2) return;
   const r=canvas.getBoundingClientRect();
   const u=Math.min(Math.max((e.clientX-r.left)/r.width,0),.999), v=Math.min(Math.max((e.clientY-r.top)/r.height,0),.999);
+  if(tapMode()){ addPoint(u,v); return; }
   uploadFrame();
   gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,frameTex,0);
