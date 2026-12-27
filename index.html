@@ -53,10 +53,11 @@ input[type=range]{height:28px;touch-action:pan-y}
 #badge{position:absolute;left:8px;top:8px;padding:4px 10px;border-radius:12px;font-size:12px;background:#000c;color:#fff;pointer-events:none}
 #badge.lost{background:#c62f36}
 #badge[hidden]{display:none}
+#diag{font-size:11px;color:#9aa0ab;margin:6px 0;word-break:break-all}
 </style>
 </head>
 <body>
-<h1>服の色変えスタジオ <small style="font-size:11px;font-weight:normal;color:#9aa0ab">v5（2026-12-27 12:06）</small></h1>
+<h1>服の色変えスタジオ <small style="font-size:11px;font-weight:normal;color:#9aa0ab">v6（2026-12-27 12:10）</small></h1>
 <main>
 <section class="stage">
   <div class="wrap"><canvas id="view" width="640" height="360"></canvas><div id="dot"></div><div id="points"></div><div id="badge" hidden></div></div>
@@ -98,6 +99,7 @@ input[type=range]{height:28px;touch-action:pan-y}
       <label>解析の細かさ <select id="fps"><option value="10">速い (10コマ/秒)</option><option value="15" selected>標準 (15コマ/秒)</option><option value="30">細かい (30コマ/秒)</option></select></label>
       <div class="row"><button id="trackAll" disabled>動画全体を解析</button><button id="trackFwd" disabled>ここから先だけ</button></div>
       <div class="row"><button id="clearPts">選び直す</button><button id="cancel" disabled>中止</button></div>
+      <div id="diag"></div>
     </div>
     <div id="autoBox">
     <label><input type="checkbox" id="pickOn"> タップした色の服だけ変える</label>
@@ -309,14 +311,14 @@ function renderPoints(){
   $('points').hidden=false;
 }
 function setButtons(){
-  const ok=points.some(p=>!p.neg);
+  const ok=points.some(p=>!p.neg) && !preview?.lost;
   $('trackAll').disabled=$('trackFwd').disabled=busy||!ok;
   $('cancel').disabled=!busy; $('clearPts').disabled=busy;
   $('play').disabled=$('export').disabled=busy||!hasVideo;
   $('seek').disabled=$('file').disabled=$('fps').disabled=busy;
   document.querySelectorAll('[name=target]').forEach(x=>x.disabled=busy);
 }
-function resetTracking(){ badge(''); points=[]; preview=null; frames=new Map(); renderPoints(); setButtons(); say('映像を止めて、服をタップしてください'); }
+function resetTracking(){ $('diag').textContent=''; badge(''); points=[]; preview=null; frames=new Map(); renderPoints(); setButtons(); say('映像を止めて、服をタップしてください'); }
 
 async function loadTracker(delegate){
   if(!('Suspending' in WebAssembly)) throw new Error('この端末のブラウザは追跡機能に未対応です（iOS 27以降、または新しいChromeが必要）');
@@ -334,9 +336,19 @@ function startObject(){
   tracker.addObject(1,{positivePoints:points.filter(p=>!p.neg).map(xy), negativePoints:points.filter(p=>p.neg).map(xy)});
 }
 // 現在の映像を追跡し、小さなマスクにして返す
+const snap=document.createElement('canvas'), snapCtx=snap.getContext('2d',{willReadFrequently:true});
 async function trackFrame(){
-  const r=await tracker.trackForVideo(video, stamp+=33);
+  // iOSでは<video>を直接渡すと映像が正しく渡らない可能性があるため、一度canvasに写す
+  const z=Math.min(1,1024/Math.max(video.videoWidth,video.videoHeight));
+  snap.width=Math.round(video.videoWidth*z); snap.height=Math.round(video.videoHeight*z);
+  snapCtx.drawImage(video,0,0,snap.width,snap.height);
+  const r=await tracker.trackForVideo(snap, stamp+=33);
   const o=r.objects[0];
+  // 診断表示: 処理方式・入力の明るさ・AIの確信度・マスクの画素数
+  const px=snapCtx.getImageData(0,0,snap.width,snap.height).data; let lum=0,n=0;
+  for(let i=0;i<px.length;i+=4*97){ lum+=px[i]+px[i+1]+px[i+2]; n++; }
+  let area=0; if(o?.mask) for(let i=0;i<o.mask.data.length;i+=4) if(o.mask.data[i]>127) area++;
+  $('diag').textContent=`診断: ${tracker.delegateName} / 明るさ${Math.round(lum/n/3)} / score ${o?o.score.toFixed(2):'なし'} / iou ${o?o.iouPrediction?.toFixed(2):'-'} / mask ${o?.mask?o.mask.width+'x'+o.mask.height:'なし'} 画素${area}`;
   if(!o || o.score<0 || !o.mask) return emptyMask;
   const src=o.mask, k=Math.min(1,384/Math.max(src.width,src.height));
   const w=Math.round(src.width*k), h=Math.round(src.height*k), data=new Uint8Array(w*h);
@@ -362,9 +374,16 @@ async function addPoint(x,y){
   points.push({x,y,neg}); keyTime=video.currentTime; renderPoints();
   busy=true; setButtons();
   try{
-    preview=await withTracker(async()=>{ say('服の形を判定中…'); startObject(); return trackFrame(); });
+    preview=await withTracker(async()=>{
+      say('服の形を判定中…'); startObject(); let m=await trackFrame();
+      if(m.lost && tracker.delegateName==='GPU'){
+        say('GPUで認識できないため、CPUで試しています…（時間がかかります）');
+        await loadTracker('CPU'); startObject(); m=await trackFrame();
+      }
+      return m;
+    });
     uploadFrame(); showTracked(keyTime); draw();
-    say('緑の範囲がよければ解析してください。足りない所は「追加」、はみ出しは「除外」');
+    say(preview.lost?'服を認識できませんでした。下の「診断」の行が見えるスクリーンショットを送ってください':'緑の範囲がよければ解析してください。足りない所は「追加」、はみ出しは「除外」');
   }catch(err){ points.pop(); renderPoints(); fail(err); }
   busy=false; setButtons();
 }
