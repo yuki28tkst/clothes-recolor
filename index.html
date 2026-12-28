@@ -72,6 +72,14 @@ header h1{flex:1;padding:0;min-width:0;white-space:nowrap;overflow:hidden;text-o
 label.off{opacity:.4}
 #handle{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;background:#fffd;color:#111;font-size:13px;display:flex;align-items:center;justify-content:center;pointer-events:none;box-shadow:0 1px 4px #000a}
 #handle[hidden]{display:none}
+.model{margin:8px 0 12px}
+.model .row{flex-wrap:wrap}
+.btn{display:inline-block;margin:0;background:#3a6df0;color:#fff;border-radius:6px;padding:8px 12px;cursor:pointer;text-decoration:none;font-size:13px}
+.btn input{display:none}
+.sub{background:#2d313a}
+#ask{position:fixed;inset:0;background:#000b;z-index:20;display:flex;align-items:center;justify-content:center;padding:16px}
+#ask[hidden]{display:none}
+#ask .box{width:min(380px,100%);background:#202329;border-radius:12px;padding:16px;font-size:14px}
 </style>
 </head>
 <body>
@@ -80,6 +88,14 @@ label.off{opacity:.4}
   <label class="pick">動画を選ぶ<input type="file" id="file" accept="video/*"></label>
   <button id="menuBtn" aria-label="メニュー" aria-expanded="false">☰</button>
 </header>
+<div id="ask" hidden>
+  <div class="box" role="dialog" aria-label="AIモデルの指定">
+    <strong id="askTitle"></strong>
+    <p class="note">保存済みのファイルがあれば指定してください。なければ一度だけダウンロードして保存できます。</p>
+    <div class="model" id="askModel"></div>
+    <div class="row"><button id="askClose" class="sub">閉じる</button></div>
+  </div>
+</div>
 <div id="menu" hidden>
   <div class="sheet" role="dialog" aria-label="メニュー">
     <div class="menuHead"><strong>メニュー</strong><button id="menuClose" aria-label="閉じる">✕</button></div>
@@ -89,8 +105,12 @@ label.off{opacity:.4}
       <li><b>自動</b>：AIが服と判定した所すべてを調整します。</li>
       <li><b>タップ追跡</b>：選んだ服だけを解析して追いかけます。iPhoneはiOS 27以降が必要です。</li>
       <li>動画は端末内で処理され、アップロードされません。</li>
-      <li>AIは必要になった時に読み込みます。自動は動画を選んだ後、追跡は「タップした服だけを追跡」を選んだ時（約37MB）です。</li>
+      <li>AIモデルは、下の「AIモデル」で手元のファイルを指定できます。指定がない場合は、必要になった時に確認します。ライブラリ本体は通信で読み込みます。</li>
     </ul>
+    <h2>AIモデル</h2>
+    <p class="note">手元のファイルを指定すると、モデルの通信が発生しません。指定はページを開くたびに必要です。</p>
+    <div class="model" data-kind="seg"></div>
+    <div class="model" data-kind="trk"></div>
     <h2>バージョン</h2>
     <p id="version"></p>
     <h2>不具合調査ログ</h2>
@@ -150,7 +170,7 @@ label.off{opacity:.4}
 <video id="video" playsinline preload="auto" style="display:none"></video>
 <script type="module">
 const $ = id => document.getElementById(id);
-const VERSION='v12';
+const VERSION='v13';
 const logs=[];
 function log(msg){
   logs.push(`${new Date().toTimeString().slice(0,8)} ${String(msg).slice(0,300)}`);
@@ -171,7 +191,7 @@ $('copyLog').onclick=async()=>{
   catch{ t.focus(); t.select(); document.execCommand('copy'); }
   $('copied').textContent='コピーしました'; setTimeout(()=>$('copied').textContent='',2000);
 };
-$('version').textContent=`${VERSION}（2026-12-27 16:58）`;
+$('version').textContent=`${VERSION}（2026-12-28 14:20）`;
 function openMenu(open){ $('menu').hidden=!open; $('menuBtn').setAttribute('aria-expanded',open); if(open){ const t=$('logText'); t.scrollTop=t.scrollHeight; } }
 $('menuBtn').onclick=()=>openMenu(true);
 $('menuClose').onclick=()=>openMenu(false);
@@ -182,6 +202,91 @@ const video = $('video'), canvas = $('view'), statusEl = $('status');
 const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite';
 const CLOTHES = 4;
+
+// ---- AIモデルのファイル指定 / ダウンロードして保存 ----
+const MODELS={
+  seg:{label:'自動判定用モデル', size:'約16MB', url:()=>MODEL},
+  trk:{label:'追跡用モデル', size:'約37MB', url:()=>TRACK_MODEL},
+};
+const nameOf = k => MODELS[k].url().split('/').pop();
+const mb = n => (n/1048576).toFixed(1)+'MB';
+let asking=null;   // {kind, resolve, reject, promise}
+// 読み込むモデルの中身を返す。未指定なら指定画面を出して待つ
+async function getModel(kind){
+  const m=MODELS[kind];
+  if(!m.blob){
+    if(!asking){
+      let resolve, reject; const promise=new Promise((a,b)=>{ resolve=a; reject=b; });
+      asking={kind,resolve,reject,promise};
+      $('askTitle').textContent=m.label+'が必要です'; $('ask').hidden=false; renderModels();
+    }
+    await asking.promise;
+  }
+  return new Uint8Array(await m.blob.arrayBuffer());
+}
+function finishAsk(ok){
+  const a=asking; if(!a) return;
+  asking=null; $('ask').hidden=true;
+  ok ? a.resolve() : a.reject(new Error('モデルが指定されていません。☰メニューの「AIモデル」から指定できます'));
+}
+async function chooseFile(kind,file){
+  const m=MODELS[kind];
+  const head=new Uint8Array(await file.slice(0,8).arrayBuffer());
+  const ok = kind==='seg' ? String.fromCharCode(...head.slice(4,8))==='TFL3' && file.size>1e6
+                          : /\.task/i.test(file.name) && file.size>2e7;
+  if(!ok){ m.note=`「${file.name}」は${m.label}ではないようです（${nameOf(kind)} を選んでください）`; renderModels(); return; }
+  m.blob=file; m.from='ファイル指定'; m.note=''; m.save=null;
+  log(`${m.label}: ファイル指定 ${mb(file.size)}`); renderModels();
+  if(asking?.kind===kind) finishAsk(true); else retryLoad(kind);
+}
+async function download(kind){
+  const m=MODELS[kind]; if(m.busy) return;
+  m.busy=true; m.note='ダウンロード中…'; renderModels();
+  try{
+    const res=await fetch(m.url()); if(!res.ok) throw new Error('HTTP '+res.status);
+    const reader=res.body.getReader(), parts=[]; let got=0, shown=0;
+    for(;;){
+      const {done,value}=await reader.read(); if(done) break;
+      parts.push(value); got+=value.length;
+      if(got-shown>1e6){ shown=got; m.note=`ダウンロード中… ${mb(got)}`; renderModels(); }
+    }
+    m.blob=new Blob(parts,{type:'application/octet-stream'}); m.from='ダウンロード';
+    m.save=URL.createObjectURL(m.blob);
+    m.note='完了。「ファイルに保存」を押すと、次回から通信なしで指定できます';
+    log(`${m.label}: ダウンロード ${mb(got)}`);
+  }catch(err){ m.note='ダウンロードできませんでした: '+err.message; log(m.label+' '+m.note); }
+  m.busy=false; renderModels();
+}
+function retryLoad(kind){
+  if(!hasVideo) return;
+  if(kind==='seg' && !tapMode()) loadSegmenter();
+  if(kind==='trk' && tapMode()) prepareTracker();
+}
+function modelRows(box,kind){
+  const m=MODELS[kind];
+  const title=document.createElement('div');
+  title.textContent=`${m.label}（${m.size}）: ${m.blob?m.from+'済み '+mb(m.blob.size):'未指定'}`;
+  const file=document.createElement('div'); file.className='note'; file.textContent=nameOf(kind);
+  const row=document.createElement('div'); row.className='row';
+  const pick=document.createElement('label'); pick.className='btn'; pick.textContent='ファイルを指定';
+  const input=document.createElement('input'); input.type='file';
+  input.onchange=()=>input.files[0] && chooseFile(kind,input.files[0]); pick.appendChild(input); row.appendChild(pick);
+  if(!m.blob){
+    const b=document.createElement('button'); b.textContent='ダウンロード'; b.className='sub'; b.disabled=!!m.busy; b.onclick=()=>download(kind); row.appendChild(b);
+  }
+  if(m.save){
+    const a=document.createElement('a'); a.className='btn sub'; a.textContent='ファイルに保存'; a.href=m.save; a.download=nameOf(kind); row.appendChild(a);
+  }
+  if(m.blob && asking?.kind===kind){
+    const b=document.createElement('button'); b.textContent='使う'; b.onclick=()=>finishAsk(true); row.appendChild(b);
+  }
+  const note=document.createElement('div'); note.className='note'; note.textContent=m.note||'';
+  box.replaceChildren(title,file,row,note);
+}
+function renderModels(){
+  document.querySelectorAll('.model[data-kind]').forEach(el=>modelRows(el,el.dataset.kind));
+  if(asking) modelRows($('askModel'),asking.kind);
+}
 
 const gl = canvas.getContext('webgl2', {preserveDrawingBuffer:true});
 if (!gl) { statusEl.textContent = 'このブラウザはWebGL2に対応していません'; throw new Error('no webgl2'); }
@@ -439,11 +544,12 @@ function prepareTracker(){
 async function createTracker(delegate){
   log('追跡モデルを読み込み: '+delegate);
   if(!('Suspending' in WebAssembly)) throw new Error('この端末のブラウザは追跡機能に未対応です（iOS 27以降、または新しいChromeが必要）');
-  say('追跡用AIを読み込み中…（初回は約37MB）');
+  say('追跡用AIを準備中…');
   lib = lib || await import(CDN+'/vision_bundle.mjs');
   const fileset=await lib.FilesetResolver.forMaskTracker(CDN+'/wasm');
+  const bytes=await getModel('trk');
   tracker?.close(); tracker=null;
-  const make=d=>lib.MaskTracker.createFromOptions(fileset,{baseOptions:{modelAssetPath:TRACK_MODEL,delegate:d},maskType:'OBJECT_MASKS'});
+  const make=d=>lib.MaskTracker.createFromOptions(fileset,{baseOptions:{modelAssetBuffer:bytes.slice(),delegate:d},maskType:'OBJECT_MASKS'});
   try{ tracker=await make(delegate); tracker.delegateName=delegate; }
   catch(err){ if(delegate==='CPU') throw err; noteError('作成: '+(err?.message||err)); reportGPU(); tracker=await make('CPU'); tracker.delegateName='CPU'; }
 }
@@ -673,20 +779,23 @@ try{
   const fileset = await FilesetResolver.forVisionTasks(CDN+'/wasm');
   // iOSのGPU処理はカテゴリがずれる報告があるためCPUを使う
   const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-  step='AIモデル(storage.googleapis.com)';
+  step='AIモデル';
+  const bytes=await getModel('seg');
   const make = delegate => ImageSegmenter.createFromOptions(fileset,{
-    baseOptions:{modelAssetPath:MODEL, delegate}, runningMode:'VIDEO',
+    baseOptions:{modelAssetBuffer:bytes.slice(), delegate}, runningMode:'VIDEO',
     outputConfidenceMasks:true, outputCategoryMask:false });
   try { segmenter = await make(ios?'CPU':'GPU'); } catch { segmenter = await make('CPU'); }
   statusEl.textContent=''; log('自動判定モデル 準備完了');
   if(video.paused) process(false);
 }catch(err){
   console.error(err);
-  statusEl.textContent=`読み込み失敗: ${step} / ${err?.message || err}。アプリ内プレビューではなく、ファイルを保存してChromeかEdgeで開いてください`;
+  statusEl.textContent=`読み込み失敗: ${step} / ${err?.message || err}`;
 }
     loading=null;
   })();
 }
+$('askClose').onclick=()=>finishAsk(false);
+renderModels();
 </script>
 </body>
 </html>
