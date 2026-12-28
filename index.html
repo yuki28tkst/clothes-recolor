@@ -141,8 +141,8 @@ label.off{opacity:.4}
 <aside class="panel">
   <div class="tabs" role="tablist">
     <button role="tab" data-tab="target" aria-selected="true">対象</button>
-    <button role="tab" data-tab="adjust" aria-selected="false">補正</button>
     <button role="tab" data-tab="detect" aria-selected="false">検出</button>
+    <button role="tab" data-tab="adjust" aria-selected="false">補正</button>
     <button role="tab" data-tab="save" aria-selected="false">保存</button>
   </div>
   <fieldset class="tab" data-tab="adjust"><legend>服の補正</legend>
@@ -154,9 +154,9 @@ label.off{opacity:.4}
   <fieldset class="tab on" data-tab="target"><legend>対象の選び方</legend>
     <label><input type="radio" name="target" value="auto" checked> 自動（AIが服と判定した所すべて）</label>
     <label><input type="radio" name="target" value="tap"> タップした服だけを追跡</label>
+    <label><input type="checkbox" id="showSel" checked> 検出範囲を緑で表示（対象・検出タブ）</label>
     <div id="tapBox">
       <div id="tapMsg">映像を止めて、服をタップしてください</div>
-      <label><input type="checkbox" id="showSel" checked> 追跡中の範囲を緑で表示（このタブを開いている間）</label>
       <label><input type="radio" name="pt" value="pos" checked> 追加　<input type="radio" name="pt" value="neg"> 除外</label>
       <label>解析の細かさ <select id="fps"><option value="10">速い (10コマ/秒)</option><option value="15" selected>標準 (15コマ/秒)</option><option value="30">細かい (30コマ/秒)</option></select></label>
       <div class="row"><button id="trackAll" disabled>動画全体を解析</button><button id="trackFwd" disabled>ここから先だけ</button></div>
@@ -169,7 +169,6 @@ label.off{opacity:.4}
     <label>範囲を広げる <span></span><input type="range" id="grow" min="0" max="30" value="0"></label>
     <label>境界のぼかし <span></span><input type="range" id="soft" min="1" max="40" value="15"></label>
     <label>ちらつき抑制 <span></span><input type="range" id="smooth" min="0" max="80" value="30"></label>
-    <label><input type="checkbox" id="showMask"> 検出範囲を表示</label>
     <label><input type="checkbox" id="before"> 元の映像と比較（左が元・線をドラッグで移動）</label>
   </fieldset>
   <fieldset class="tab" data-tab="save"><legend>書き出し</legend>
@@ -180,7 +179,7 @@ label.off{opacity:.4}
 <video id="video" playsinline preload="auto" style="display:none"></video>
 <script type="module">
 const $ = id => document.getElementById(id);
-const VERSION='v14';
+const VERSION='v15';
 const logs=[];
 function log(msg){
   logs.push(`${new Date().toTimeString().slice(0,8)} ${String(msg).slice(0,300)}`);
@@ -201,7 +200,7 @@ $('copyLog').onclick=async()=>{
   catch{ t.focus(); t.select(); document.execCommand('copy'); }
   $('copied').textContent='コピーしました'; setTimeout(()=>$('copied').textContent='',2000);
 };
-$('version').textContent=`${VERSION}（2026-12-28 14:46）`;
+$('version').textContent=`${VERSION}（2026-12-28 16:24）`;
 function openMenu(open){ $('menu').hidden=!open; $('menuBtn').setAttribute('aria-expanded',open); if(open){ const t=$('logText'); t.scrollTop=t.scrollHeight; } }
 $('menuBtn').onclick=()=>openMenu(true);
 $('menuClose').onclick=()=>openMenu(false);
@@ -307,7 +306,7 @@ const FS = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
 uniform sampler2D frame, mask;
-uniform int showMask, before, outline;
+uniform int before, outline;
 uniform float th, soft, split;
 uniform float adj[9]; // 露出,ブリリアンス,ハイライト,シャドウ,コントラスト,明るさ,ブラックポイント,彩度,色合い (-1〜1)
 float luma(vec3 c){ return dot(c,vec3(.299,.587,.114)); }
@@ -343,14 +342,13 @@ void main(){
   float m=smoothstep(th-w, th+w, maskAt(uv));
   vec3 c=adjust(src);
   vec3 outc=mix(src,c,m);
-  if(showMask==1) outc=mix(src, vec3(0.,1.,.4), m*.65);
   if(outline==1){
     // 選択範囲: 薄い緑の塗り + 輪郭線
     vec2 o2=vec2(.006, .006*float(textureSize(frame,0).x)/float(textureSize(frame,0).y));
     float lo=1., hi=0.;
     for(int i=0;i<8;i++){
       float a=float(i)*.785398;
-      float n=step(.5, texture(mask,uv+vec2(cos(a),sin(a))*o2).r);
+      float n=step(th, texture(mask,uv+vec2(cos(a),sin(a))*o2).r);
       lo=min(lo,n); hi=max(hi,n);
     }
     outc=mix(outc, vec3(0.,1.,.4), m*.35);
@@ -425,9 +423,9 @@ function uploadMask(){
   for(let i=0;i<bytes.length;i++) bytes[i]=maskData[i]*255;
   uploadBytes(bytes,maskW,maskH);
 }
-let split=.5;
+let split=.5, exporting=false;   // 書き出し中は編集用の表示(比較線・緑の範囲)を描かない
 function placeHandle(){
-  const on=hasVideo && $('before').checked && !recorder;
+  const on=hasVideo && $('before').checked && !exporting;
   $('handle').hidden=!on;
   canvas.style.touchAction=on?'none':'';   // 比較中はドラッグで画面がスクロールしないようにする
   if(on){ $('handle').style.left=(canvas.offsetLeft+split*canvas.clientWidth)+'px'; $('handle').style.top=(canvas.offsetTop+canvas.clientHeight/2)+'px'; }
@@ -438,10 +436,9 @@ function draw(){
   gl.useProgram(prog); gl.uniform1f(U('split'),split);
   gl.viewport(0,0,canvas.width,canvas.height); gl.useProgram(prog);
   gl.uniform1i(U('frame'),0); gl.uniform1i(U('mask'),1);
-  gl.uniform1i(U('showMask'),$('showMask').checked);
-  gl.uniform1i(U('before'),$('before').checked && !recorder);
-  gl.uniform1i(U('outline'), tapMode() && $('showSel').checked && !recorder &&
-    document.querySelector('.tabs [aria-selected=true]').dataset.tab==='target');
+  gl.uniform1i(U('before'),$('before').checked && !exporting);
+  gl.uniform1i(U('outline'), $('showSel').checked && !exporting &&
+    ['target','detect'].includes(document.querySelector('.tabs [aria-selected=true]').dataset.tab));
   gl.uniform1fv(U('adj'),adjValues.map(v=>v/100));
   gl.uniform1f(U('th'),$('th').value/100); gl.uniform1f(U('soft'),$('soft').value/100);
   gl.drawArrays(gl.TRIANGLES,0,3);
@@ -506,7 +503,9 @@ function renderPoints(){
 }
 function setButtons(){
   const waiting=!tracker || modelLoading;
-  for(const el of [$('showSel'), ...document.querySelectorAll('[name=pt]')]){ el.disabled=waiting; el.closest('label').classList.toggle('off',waiting); }
+  for(const el of [$('showSel'), ...document.querySelectorAll('[name=pt]')]){
+    const off=waiting && (el.id!=='showSel' || tapMode()); el.disabled=off; el.closest('label').classList.toggle('off',off);
+  }
   const ok=points.some(p=>!p.neg) && !preview?.lost;
   $('trackAll').disabled=$('trackFwd').disabled=busy||!ok;
   $('cancel').disabled=!busy; $('clearPts').disabled=busy;
@@ -680,7 +679,7 @@ $('cancel').onclick=()=>{ cancelled=true; };
 $('clearPts').onclick=()=>{ resetTracking(); process(false); };
 document.querySelectorAll('[name=target]').forEach(x=>x.onchange=()=>{
   const tap=tapMode();
-  $('tapBox').style.display=tap?'block':'none';
+  $('tapBox').style.display=tap?'block':'none'; setButtons();
   if(tap){ video.pause(); renderPoints(); if(hasVideo){ if(!frames.size){ points=[]; keyTime=0; video.currentTime=0; } prepareTracker(); } } else { $('points').hidden=true; maskData=null; badge(''); if(hasVideo) loadSegmenter(); }
   process(false);
 });
@@ -708,7 +707,7 @@ video.addEventListener('loadeddata',()=>{
   process(false);
 });
 video.addEventListener('error',()=>statusEl.textContent='この動画は開けません。MP4(H.264)かWebMを試してください');
-$('file').onchange=e=>{ const f=e.target.files[0]; if(!f) return; if(video.src) URL.revokeObjectURL(video.src); hasVideo=false; video.src=URL.createObjectURL(f); video.load(); };
+$('file').onchange=e=>{ const f=e.target.files[0]; if(!f) return; sourceName=f.name.replace(/\.[^.]*$/,'')||'video'; if(video.src) URL.revokeObjectURL(video.src); hasVideo=false; video.src=URL.createObjectURL(f); video.load(); };
 $('play').onclick=()=>video.paused ? video.play() : video.pause();
 $('seek').oninput=e=>{ video.currentTime=e.target.value*video.duration; };
 document.querySelector('.panel').addEventListener('input',e=>{
@@ -747,6 +746,18 @@ document.querySelectorAll('.tabs button').forEach(btn=>btn.onclick=()=>{
 });
 
 // 書き出し(再生しながら録画)
+const REMUX_LIB='https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs';
+let sourceName='video';
+// 録画したままのファイルは長さや目次がなく早送りできないため、画質を変えずに詰め直す
+async function finalize(blob,mp4){
+  const M=await import(REMUX_LIB);
+  const input=new M.Input({source:new M.BlobSource(blob), formats:M.ALL_FORMATS});
+  const output=new M.Output({format:mp4?new M.Mp4OutputFormat({fastStart:'in-memory'}):new M.WebMOutputFormat(), target:new M.BufferTarget()});
+  const conversion=await M.Conversion.init({input,output});
+  if(!conversion.isValid || conversion.discardedTracks.length) throw new Error('詰め直せないトラックがあります');
+  await conversion.execute();
+  return new Blob([output.target.buffer],{type:blob.type});
+}
 let audioCtx, audioDest;
 $('export').onclick=async()=>{
   if(!window.MediaRecorder){ statusEl.textContent='このブラウザは録画に対応していません'; return; }
@@ -756,18 +767,28 @@ $('export').onclick=async()=>{
   }
   await audioCtx.resume();
   video.pause();
+  exporting=true; $('export').disabled=true; statusEl.textContent='録画の準備中…';
   await new Promise(res=>{ if(video.currentTime===0) return res(); video.addEventListener('seeked',res,{once:true}); video.currentTime=0; });
+  // 先に編集用の表示がない絵を描き、画面に反映されてから録画を始める
+  process(false);
+  await new Promise(res=>requestAnimationFrame(()=>requestAnimationFrame(res)));
   const stream=canvas.captureStream(30);
   audioDest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
   const type=['video/mp4;codecs=avc1,mp4a','video/webm;codecs=vp9,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
   const chunks=[];
   recorder=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:12e6});
   recorder.ondataavailable=e=>chunks.push(e.data);
-  recorder.onstop=()=>{
+  const base=sourceName;
+  recorder.onstop=async()=>{
+    const mp4=type.includes('mp4');
+    let blob=new Blob(chunks,{type}), note='保存しました';
+    statusEl.textContent='動画を仕上げ中…';
+    try{ blob=await finalize(blob,mp4); log('書き出し: 仕上げ完了'); }
+    catch(err){ log('書き出し: 仕上げ失敗 '+(err?.message||err)); note='保存しました（仕上げに失敗したため、早送りできない可能性があります）'; }
     const a=document.createElement('a');
-    a.href=URL.createObjectURL(new Blob(chunks,{type}));
-    a.download='recolored.'+(type.includes('mp4')?'mp4':'webm'); a.click();
-    recorder=null; $('export').disabled=false; statusEl.textContent='保存しました';
+    a.href=URL.createObjectURL(blob);
+    a.download=`${base}_recolored.${mp4?'mp4':'webm'}`; a.click();
+    recorder=null; exporting=false; $('export').disabled=false; statusEl.textContent=note; draw();
   };
   $('export').disabled=true; statusEl.textContent='録画中… 終わるまでこのタブを表示したままにしてください';
   process(false); recorder.start(1000);
