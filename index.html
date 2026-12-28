@@ -80,6 +80,16 @@ label.off{opacity:.4}
 #ask{position:fixed;inset:0;background:#000b;z-index:20;display:flex;align-items:center;justify-content:center;padding:16px}
 #ask[hidden]{display:none}
 #ask .box{width:min(380px,100%);background:#202329;border-radius:12px;padding:16px;font-size:14px}
+/* PC・タブレット: 画面の高さに収め、映像と操作欄を中央に寄せる */
+@media (min-width:761px){
+  body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+  header,main{width:100%;max-width:1240px;margin:0 auto}
+  main{flex:1;min-height:0;flex-wrap:nowrap;justify-content:center;gap:20px}
+  .stage{flex:1 1 0;min-height:0}
+  .panel{flex:0 0 400px;max-width:none;align-self:stretch;max-height:100%;overflow-y:auto}
+  canvas{max-height:calc(100vh - 160px);max-height:calc(100dvh - 160px)}
+  .chips{flex-wrap:wrap;overflow:visible}
+}
 </style>
 </head>
 <body>
@@ -170,7 +180,7 @@ label.off{opacity:.4}
 <video id="video" playsinline preload="auto" style="display:none"></video>
 <script type="module">
 const $ = id => document.getElementById(id);
-const VERSION='v13';
+const VERSION='v14';
 const logs=[];
 function log(msg){
   logs.push(`${new Date().toTimeString().slice(0,8)} ${String(msg).slice(0,300)}`);
@@ -191,7 +201,7 @@ $('copyLog').onclick=async()=>{
   catch{ t.focus(); t.select(); document.execCommand('copy'); }
   $('copied').textContent='コピーしました'; setTimeout(()=>$('copied').textContent='',2000);
 };
-$('version').textContent=`${VERSION}（2026-12-28 14:20）`;
+$('version').textContent=`${VERSION}（2026-12-28 14:46）`;
 function openMenu(open){ $('menu').hidden=!open; $('menuBtn').setAttribute('aria-expanded',open); if(open){ const t=$('logText'); t.scrollTop=t.scrollHeight; } }
 $('menuBtn').onclick=()=>openMenu(true);
 $('menuClose').onclick=()=>openMenu(false);
@@ -460,7 +470,7 @@ let points=[], keyTime=0, preview=null, frames=new Map(), trackFps=15;
 const tapMode = () => document.querySelector('[name=target]:checked').value==='tap';
 const say = t => $('tapMsg').textContent=t;
 const emptyMask={w:1,h:1,data:new Uint8Array(1),lost:true};
-function badge(text,lost){ const b=$('badge'); b.hidden=!text; b.textContent=text||''; b.classList.toggle('lost',!!lost); }
+function badge(text,lost){ const b=$('badge'); b.hidden=!text; b.textContent=text||''; b.classList.toggle('lost',!!lost); b.style.left=(canvas.offsetLeft+8)+'px'; }
 
 // 前後のコマを重み付き平均してちらつきを抑える(前後を使うので遅れない)
 function smoothed(i,m){
@@ -721,7 +731,7 @@ canvas.addEventListener('pointerdown',e=>{
 });
 canvas.addEventListener('pointermove',e=>{ if(dragging) moveSplit(e); });
 for(const t of ['pointerup','pointercancel']) canvas.addEventListener(t,()=>dragging=false);
-addEventListener('resize',placeHandle);
+addEventListener('resize',()=>{ placeHandle(); $('badge').style.left=(canvas.offsetLeft+8)+'px'; if(!$('points').hidden) renderPoints(); });
 
 // 映像のタップは、追跡モードで服を指定するときに使う
 canvas.addEventListener('click',e=>{
